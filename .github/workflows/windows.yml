@@ -158,6 +158,13 @@ jobs:
           echo "[ok] $name"
           cat checksums-linux.txt
 
+      # Barrera de CPU: Linux es AOT y un binario compilado en un runner nuevo
+      # puede exigir x86-64-v2/v3/v4 y fallar en CPUs antiguas con
+      # "CPU ISA level is lower than required". Se revisa el ejecutable del
+      # bundle ya empaquetado y se aborta antes de subir artifact o release.
+      - name: Comprobar compatibilidad de CPU (baseline)
+        run: tool/check_linux_cpu_isa.sh
+
       - name: Publicar artifact Linux
         uses: actions/upload-artifact@v4
         with:
