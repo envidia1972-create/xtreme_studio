@@ -20,6 +20,8 @@ class SettingsScreen extends StatefulWidget {
     required this.onChanged,
     required this.onRefreshDevices,
     required this.onMessage,
+    this.aacFfmpegReady = false,
+    this.onRefreshAac,
     this.update,
     this.onSupport,
   });
@@ -35,6 +37,16 @@ class SettingsScreen extends StatefulWidget {
   final Future<void> Function(AppSettings settings) onChanged;
   final Future<void> Function() onRefreshDevices;
   final void Function(String message, {bool isError}) onMessage;
+
+  /// La carpeta fija existe y su FFmpeg reporta `libfdk_aac`.
+  ///
+  /// AAC+ solo se ofrece con esta condicion; la UI lo muestra para que el DJ
+  /// sepa por que no puede elegirlo.
+  final bool aacFfmpegReady;
+
+  /// Vuelve a revisar la carpeta fija (por ejemplo despues de copiar ahi una
+  /// build nonfree) sin tocar la ruta normal del usuario.
+  final Future<void> Function()? onRefreshAac;
 
   /// Controlador opcional de actualizaciones. Se omite en las pruebas de
   /// layout para no depender de la red.
@@ -81,6 +93,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// Prueba una ruta concreta de FFmpeg antes de guardarla, para no dejar la
   /// app en un estado donde no puede emitir.
   Future<void> _useFfmpegPath(String path) async {
+    // La carpeta fija se reserva para AAC+: guardarla como ruta normal haria
+    // que MP3/AAC-LC usaran el binario nonfree y que se perdiera la ruta que
+    // el usuario tenia configurada.
+    if (ProfileStore.isAacFfmpegPath(path)) {
+      widget.onMessage(
+        'Esa es la carpeta fija de AAC+. La app la usa sola para las emisoras '
+        'AAC+; la ruta normal debe ser el FFmpeg estandar.',
+        isError: true,
+      );
+      return;
+    }
     setState(() => _probing = true);
     final locator = FfmpegLocator(path);
     final available = locator.isAvailable;
@@ -106,7 +129,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _autodetect() async {
-    final found = await ProfileStore.findFfmpeg('');
+    // Autodetecta el FFmpeg normal: la carpeta fija de AAC+ no debe quedar
+    // guardada como ruta normal.
+    final found = await ProfileStore.findNormalFfmpeg('');
     if (!mounted) return;
     if (found.isEmpty) {
       widget.onMessage(
@@ -156,7 +181,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: 'Motor de audio (FFmpeg)',
             subtitle:
                 'Xtreme Studio Cast usa FFmpeg para capturar el audio del equipo y '
-                'codificarlo en MP3. Es la unica pieza externa que necesita.',
+                'codificarlo en MP3, AAC-LC o AAC+. Es la unica pieza externa '
+                'que necesita.',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -167,8 +193,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         controller: _ffmpegController,
                         decoration: InputDecoration(
                           labelText: Platform.isWindows
-                              ? 'Ruta a ffmpeg.exe'
-                              : 'Ruta a ffmpeg',
+                              ? 'Ruta normal a ffmpeg.exe'
+                              : 'Ruta normal a ffmpeg',
+                          helperText:
+                              'Para MP3 y AAC-LC. AAC+ usa la carpeta fija de '
+                              'abajo.',
                           hintText: Platform.isWindows
                               ? r'C:\ffmpeg\bin\ffmpeg.exe'
                               : '/usr/bin/ffmpeg',
@@ -200,15 +229,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const _StatusLine(
                     ok: false,
                     text:
-                        'Sin FFmpeg no se puede emitir. '
+                        'Sin FFmpeg normal no se puede emitir en MP3/AAC-LC. '
                         'Descargalo de ffmpeg.org y pega la ruta completa.',
                   )
                 else
                   _StatusLine(
                     ok: true,
                     text: _ffmpegVersion.isEmpty
-                        ? 'Detectado en ${widget.ffmpegPath}'
-                        : _ffmpegVersion,
+                        ? 'FFmpeg normal detectado en ${widget.ffmpegPath}'
+                        : 'FFmpeg normal: $_ffmpegVersion',
                   ),
                 const SizedBox(height: 14),
                 Container(
@@ -231,9 +260,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       const SizedBox(height: 5),
                       const Text(
-                        'Si usas una build de FFmpeg con libfdk_aac, guardala '
-                        'en esta carpeta. Queda fuera de la carpeta portable y '
-                        'sobrevive a las actualizaciones:',
+                        'AAC+ usa siempre el FFmpeg de esta carpeta, sin cambiar '
+                        'la ruta normal de arriba. MP3 y AAC-LC siguen usando el '
+                        'FFmpeg normal. Si usas una build con libfdk_aac, '
+                        'guardala aca: queda fuera del portable y sobrevive a '
+                        'las actualizaciones:',
                         style: TextStyle(
                           color: AppColors.textSecondary,
                           fontSize: 11.5,
@@ -249,6 +280,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                       const SizedBox(height: 9),
+                      _StatusLine(
+                        ok: widget.aacFfmpegReady,
+                        text: widget.aacFfmpegReady
+                            ? 'FFmpeg con libfdk_aac detectado: AAC+ disponible.'
+                            : 'No se detecto un FFmpeg con libfdk_aac: AAC+ no '
+                                  'se puede elegir.',
+                      ),
+                      const SizedBox(height: 9),
                       Wrap(
                         spacing: 8,
                         runSpacing: 6,
@@ -258,19 +297,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             icon: const Icon(Icons.folder_open, size: 16),
                             label: const Text('Abrir carpeta'),
                           ),
-                          if (File(ProfileStore.aacFfmpegPath).existsSync())
+                          if (widget.onRefreshAac != null)
                             TextButton.icon(
-                              onPressed: () async {
-                                await _useFfmpegPath(
-                                  ProfileStore.aacFfmpegPath,
-                                );
-                                if (mounted) {
-                                  _ffmpegController.text =
-                                      ProfileStore.aacFfmpegPath;
-                                }
-                              },
-                              icon: const Icon(Icons.check, size: 16),
-                              label: const Text('Usar este FFmpeg'),
+                              onPressed: () => widget.onRefreshAac!(),
+                              icon: const Icon(Icons.refresh, size: 16),
+                              label: const Text('Comprobar'),
                             ),
                         ],
                       ),

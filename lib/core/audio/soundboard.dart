@@ -79,6 +79,113 @@ class SoundboardPad {
   );
 }
 
+/// Orden en el que la automatizacion recorre los pads seleccionados.
+enum SoundboardAutoOrder {
+  sequential('sequential'),
+  random('random');
+
+  const SoundboardAutoOrder(this.jsonValue);
+
+  final String jsonValue;
+
+  static SoundboardAutoOrder fromJson(Object? value) =>
+      value == random.jsonValue ? random : sequential;
+}
+
+/// Configuracion de la automatizacion del soundboard.
+///
+/// Se guarda dentro de `soundboard.json`; las versiones anteriores ignoran la
+/// clave y siguen leyendo el resto del archivo sin cambios.
+class SoundboardAutomation {
+  SoundboardAutomation({
+    Set<String>? padIds,
+    this.intervalMinutes = defaultIntervalMinutes,
+    this.order = SoundboardAutoOrder.sequential,
+    this.enabled = true,
+  }) : padIds = {...?padIds};
+
+  static const double defaultIntervalMinutes = 5;
+  static const double minIntervalMinutes = 0.1;
+  static const double maxIntervalMinutes = 1440;
+
+  /// Ids de los pads marcados para automatizar.
+  final Set<String> padIds;
+
+  /// Intervalo entre pads, en minutos. Cuenta desde que termina el anterior.
+  double intervalMinutes;
+  SoundboardAutoOrder order;
+
+  /// Interruptor general. Al entrar al aire arranca solo si esta activo.
+  bool enabled;
+
+  Duration get interval => Duration(
+    milliseconds: (intervalMinutes * Duration.millisecondsPerMinute).round(),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'enabled': enabled,
+    'pads': padIds.toList(growable: false),
+    'intervalMinutes': intervalMinutes,
+    'order': order.jsonValue,
+  };
+
+  factory SoundboardAutomation.fromJson(Map<String, dynamic> json) {
+    final ids = <String>{};
+    final rawPads = json['pads'];
+    if (rawPads is List) {
+      for (final item in rawPads) {
+        if (item is String && item.isNotEmpty) ids.add(item);
+      }
+    }
+    final minutes =
+        ((json['intervalMinutes'] as num?)?.toDouble() ??
+                defaultIntervalMinutes)
+            .clamp(minIntervalMinutes, maxIntervalMinutes)
+            .toDouble();
+    return SoundboardAutomation(
+      padIds: ids,
+      intervalMinutes: minutes,
+      order: SoundboardAutoOrder.fromJson(json['order']),
+      enabled: json['enabled'] as bool? ?? true,
+    );
+  }
+
+  SoundboardAutomation copy() => SoundboardAutomation(
+    padIds: padIds,
+    intervalMinutes: intervalMinutes,
+    order: order,
+    enabled: enabled,
+  );
+}
+
+/// Arma el orden de un ciclo de automatizacion.
+///
+/// En secuencial respeta el orden de los pads en la pantalla. En aleatorio
+/// mezcla y, si hay mas de un pad, evita que el primero repita al ultimo del
+/// ciclo anterior. Se expone aparte para poder probarlo sin timers.
+List<String> buildAutomationCycle(
+  List<String> padIds,
+  SoundboardAutoOrder order, {
+  math.Random? random,
+  String? previousId,
+}) {
+  if (padIds.isEmpty) return const [];
+  if (order == SoundboardAutoOrder.sequential) {
+    return List<String>.of(padIds);
+  }
+  final ids = List<String>.of(padIds);
+  final rng = random ?? math.Random();
+  ids.shuffle(rng);
+  if (ids.length > 1 && previousId != null && ids.first == previousId) {
+    // Se intercambia con otra posicion al azar para no repetir de inmediato.
+    final swap = 1 + rng.nextInt(ids.length - 1);
+    final first = ids[0];
+    ids[0] = ids[swap];
+    ids[swap] = first;
+  }
+  return ids;
+}
+
 /// Audio decodificado a PCM float32 intercalado, a la frecuencia/canales del
 /// stream.
 class JingleClip {
@@ -156,7 +263,14 @@ class SoundboardMixer {
     _duck = 1.0;
   }
 
-  void trigger(SoundboardPad pad, JingleClip clip, {double? volume}) {
+  /// Dispara un jingle. [loop] permite ignorar el loop del pad: la
+  /// automatizacion lo usa para que cada pad suene entero una sola vez.
+  void trigger(
+    SoundboardPad pad,
+    JingleClip clip, {
+    double? volume,
+    bool? loop,
+  }) {
     if (clip.frames == 0) return;
     // Un mismo pad no se superpone consigo mismo: se reinicia.
     _voices.removeWhere((v) => v.padId == pad.id);
@@ -165,7 +279,7 @@ class SoundboardMixer {
         padId: pad.id,
         clip: clip,
         volume: (volume ?? pad.volume).clamp(0.0, 1.0),
-        loop: pad.loop,
+        loop: loop ?? pad.loop,
         ducking: pad.ducking,
       ),
     );

@@ -12,12 +12,14 @@ class SoundboardData {
     this.masterVolume = 0.8,
     this.duckingDb = -12.0,
     this.cueWhileLive = false,
-  });
+    SoundboardAutomation? automation,
+  }) : automation = automation ?? SoundboardAutomation();
 
   final List<SoundboardPad> pads;
   double masterVolume;
   double duckingDb;
   bool cueWhileLive;
+  SoundboardAutomation automation;
 }
 
 class SoundboardStore {
@@ -93,6 +95,11 @@ class SoundboardStore {
           0.0,
         ),
         cueWhileLive: raw['cueWhileLive'] as bool? ?? false,
+        automation: raw['automation'] is Map<String, dynamic>
+            ? SoundboardAutomation.fromJson(
+                raw['automation'] as Map<String, dynamic>,
+              )
+            : SoundboardAutomation(),
       );
     } catch (_) {
       // Un JSON corrupto no debe impedir abrir la app; se empieza limpio.
@@ -108,6 +115,7 @@ class SoundboardStore {
         'masterVolume': data.masterVolume,
         'duckingDb': data.duckingDb,
         'cueWhileLive': data.cueWhileLive,
+        'automation': data.automation.toJson(),
         'pads': [for (final pad in data.pads) pad.toJson()],
       }),
     );

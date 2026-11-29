@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -89,7 +90,20 @@ class _StudioHomeState extends State<StudioHome> {
   List<InputDevice> _devices = [];
   CaptureBackend? _captureBackend;
   Set<AudioCodec> _availableCodecs = const {AudioCodec.mp3};
+
+  /// Ruta de FFmpeg **efectiva** para el perfil activo. Es la que reciben la
+  /// captura, el motor y el soundboard: la carpeta fija si el codec es AAC+,
+  /// o el FFmpeg normal para MP3/AAC-LC. Nunca se guarda en
+  /// `settings.ffmpegPath`.
   String _ffmpegPath = '';
+
+  /// FFmpeg normal (el que el usuario eligio en Ajustes o se autodetecto).
+  String _normalFfmpegPath = '';
+  Set<AudioCodec> _normalCodecs = const {AudioCodec.mp3};
+  Set<AudioCodec> _aacCodecs = const {};
+
+  /// La carpeta fija existe y su binario reporta `libfdk_aac`.
+  bool _aacFfmpegUsable = false;
   bool _loading = true;
   int _tabIndex = 0;
 
@@ -115,26 +129,23 @@ class _StudioHomeState extends State<StudioHome> {
     await _soundboard.init();
     final settings = await _store.loadSettings();
     final profiles = await _store.load();
-    final ffmpeg = await ProfileStore.findFfmpeg(settings.ffmpegPath);
-    // Si la build con AAC+ esta en la carpeta fija, se guarda esa ruta para que
-    // no dependa de una ruta dentro del bundle que la proxima actualizacion
-    // reemplaza.
-    if (ffmpeg.isNotEmpty &&
-        ProfileStore.isAacFfmpegPath(ffmpeg) &&
-        settings.ffmpegPath != ffmpeg) {
-      settings.ffmpegPath = ffmpeg;
-      await _store.saveSettings(settings);
-    }
-    final codecs = ffmpeg.isEmpty
-        ? const {AudioCodec.mp3}
-        : await FfmpegLocator(ffmpeg).availableCodecs();
 
-    DiagnosticLog.instance?.write(
-      'app',
-      'arranque: ffmpeg="${ffmpeg.isEmpty ? "(no encontrado)" : ffmpeg}" '
-          'emisoras=${profiles.length} '
-          'dispositivo_guardado="${settings.lastDeviceId}"',
-    );
+    // Versiones anteriores guardaban en `settings.ffmpegPath` la ruta fija de
+    // AAC+ al arrancar. Eso hacia que MP3/AAC-LC usaran el binario nonfree y
+    // que no hubiera forma de volver al FFmpeg normal. Se corrige una vez: la
+    // ruta normal vuelve a ser la del FFmpeg estandar y la carpeta fija queda
+    // reservada para los perfiles AAC+.
+    if (settings.ffmpegPath.isNotEmpty &&
+        ProfileStore.isAacFfmpegPath(settings.ffmpegPath)) {
+      final normal = await ProfileStore.findNormalFfmpeg('');
+      settings.ffmpegPath = normal;
+      await _store.saveSettings(settings);
+      DiagnosticLog.instance?.write(
+        'app',
+        'ruta normal corregida: la carpeta fija de AAC+ ya no se guarda como '
+            'FFmpeg normal (normal="${normal.isEmpty ? "(no encontrado)" : normal}")',
+      );
+    }
 
     // Si no hay perfiles, se ofrece crear el primero en lugar de mostrar una
     // pantalla vacia sin explicacion.
@@ -146,25 +157,30 @@ class _StudioHomeState extends State<StudioHome> {
       );
     }
 
+    DiagnosticLog.instance?.write(
+      'app',
+      'arranque: emisoras=${profiles.length} '
+          'dispositivo_guardado="${settings.lastDeviceId}"',
+    );
+
     if (!mounted) return;
     setState(() {
       _settings = settings;
       _profiles = profiles;
       _activeProfile = active;
-      _ffmpegPath = ffmpeg;
-      _availableCodecs = codecs;
-      _loading = false;
     });
-    unawaited(
-      _soundboard.configure(
-        ffmpegPath: ffmpeg,
-        backend: _captureBackend ?? CaptureBackend.forPlatform(),
-        sampleRate: active?.audio.sampleRate ?? 44100,
-        channels: active?.audio.channels ?? 2,
-      ),
-    );
 
-    if (ffmpeg.isNotEmpty) {
+    // Detecta el FFmpeg normal, la carpeta fija y los codecs de cada uno, y
+    // deja la ruta efectiva del perfil activo ya resuelta.
+    await _refreshFfmpegRouting(
+      active: active,
+      redetectNormal: true,
+      redetectAac: true,
+    );
+    if (!mounted) return;
+    setState(() => _loading = false);
+
+    if (_ffmpegPath.isNotEmpty || _normalFfmpegPath.isNotEmpty) {
       await refreshDevices();
     }
     // Reparacion de datos: versiones anteriores guardaban el nombre del
@@ -203,10 +219,93 @@ class _StudioHomeState extends State<StudioHome> {
     _update.startAutoCheck();
   }
 
+  /// Recalcula el FFmpeg normal, la carpeta fija y los codecs disponibles.
+  ///
+  /// [active] decide la ruta efectiva: AAC+ -> carpeta fija; MP3/AAC-LC ->
+  /// `_normalFfmpegPath`. La ruta normal del usuario nunca se reemplaza por la
+  /// fija: solo se usa para los codecs que no son AAC+.
+  Future<void> _refreshFfmpegRouting({
+    required ServerProfile? active,
+    bool redetectNormal = false,
+    bool redetectAac = true,
+  }) async {
+    if (redetectNormal) {
+      _normalFfmpegPath = await ProfileStore.findNormalFfmpeg(
+        _settings.ffmpegPath,
+      );
+      _normalCodecs = _normalFfmpegPath.isEmpty
+          ? const {AudioCodec.mp3}
+          : await FfmpegLocator(_normalFfmpegPath).availableCodecs();
+    }
+
+    if (redetectAac) {
+      final fixed = ProfileStore.aacFfmpegPath;
+      final exists = File(fixed).existsSync();
+      _aacCodecs = exists
+          ? await FfmpegLocator(fixed).availableCodecs()
+          : const <AudioCodec>{};
+      // AAC+ solo cuenta si el binario fijo reporta libfdk_aac: una build
+      // comun en esa carpeta no debe habilitar una promesa que fallara al
+      // codificar.
+      _aacFfmpegUsable = exists && _aacCodecs.contains(AudioCodec.aacPlus);
+    }
+
+    final codecs = ProfileStore.availableCodecsFor(
+      normalCodecs: _normalCodecs,
+      fixedCodecs: _aacCodecs,
+      fixedAacPlus: _aacFfmpegUsable,
+    );
+    final effective = ProfileStore.resolveFfmpegForCodec(
+      codec: active?.audio.codec ?? AudioCodec.mp3,
+      normalPath: _normalFfmpegPath,
+      aacPath: ProfileStore.aacFfmpegPath,
+      aacAvailable: _aacFfmpegUsable,
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _availableCodecs = codecs;
+      _ffmpegPath = effective;
+    });
+    await _configureSoundboard(active);
+
+    DiagnosticLog.instance?.write(
+      'app',
+      'audio: codec=${active?.audio.codec.label ?? "(sin emisora)"} '
+          'ffmpeg_normal="${_normalFfmpegPath.isEmpty ? "(no encontrado)" : _normalFfmpegPath}" '
+          'ffmpeg_efectivo="${effective.isEmpty ? "(no encontrado)" : effective}" '
+          'aac+_disponible=$_aacFfmpegUsable',
+    );
+  }
+
+  /// Deja el soundboard/cue con la misma ruta que la emision cuando hay una.
+  ///
+  /// Si un perfil AAC+ no tiene su FFmpeg fijo, la emision se bloquea en
+  /// [_goLive]; para el soundboard se conserva el FFmpeg normal, que no
+  /// interviene en el stream ni hace pasar AAC+ por valido.
+  Future<void> _configureSoundboard(
+    ServerProfile? active, {
+    CaptureBackend? backend,
+  }) {
+    final path = _ffmpegPath.isNotEmpty ? _ffmpegPath : _normalFfmpegPath;
+    return _soundboard.configure(
+      ffmpegPath: path,
+      backend: backend ?? _captureBackend ?? CaptureBackend.forPlatform(),
+      sampleRate: active?.audio.sampleRate ?? 44100,
+      channels: active?.audio.channels ?? 2,
+    );
+  }
+
   /// Relee la lista de dispositivos de entrada.
   Future<void> refreshDevices() async {
-    if (_ffmpegPath.isEmpty) return;
-    final locator = FfmpegLocator(_ffmpegPath);
+    // Para listar dispositivos alcanza el FFmpeg normal aunque el perfil
+    // activo sea AAC+ y su carpeta fija falte: asi el DJ puede seguir
+    // eligiendo entrada aunque la emision este bloqueada.
+    final discoveryPath = _ffmpegPath.isNotEmpty
+        ? _ffmpegPath
+        : _normalFfmpegPath;
+    if (discoveryPath.isEmpty) return;
+    final locator = FfmpegLocator(discoveryPath);
     // El capturador se decide con la build real de FFmpeg y con el servidor de
     // audio que este corriendo (PulseAudio/PipeWire o ALSA). No se asume por
     // sistema operativo.
@@ -223,14 +322,7 @@ class _StudioHomeState extends State<StudioHome> {
       _devices = devices;
       _captureBackend = backend;
     });
-    unawaited(
-      _soundboard.configure(
-        ffmpegPath: _ffmpegPath,
-        backend: backend,
-        sampleRate: _activeProfile?.audio.sampleRate ?? 44100,
-        channels: _activeProfile?.audio.channels ?? 2,
-      ),
-    );
+    unawaited(_configureSoundboard(_activeProfile, backend: backend));
 
     // Se limpia el dispositivo guardado si no esta entre los reales.
     await _clearStaleDeviceSelection();
@@ -275,7 +367,8 @@ class _StudioHomeState extends State<StudioHome> {
         engine != null &&
         identical(engine.profile, profile) &&
         engine.deviceName == device &&
-        engine.captureBackend == backend;
+        engine.captureBackend == backend &&
+        engine.ffmpegPath == _ffmpegPath;
 
     if (!reusable) {
       await _disposeEngine();
@@ -373,22 +466,13 @@ class _StudioHomeState extends State<StudioHome> {
 
   Future<void> _saveSettings() async {
     await _store.saveSettings(_settings);
-    final ffmpeg = await ProfileStore.findFfmpeg(_settings.ffmpegPath);
-    final codecs = ffmpeg.isEmpty
-        ? const {AudioCodec.mp3}
-        : await FfmpegLocator(ffmpeg).availableCodecs();
-    if (!mounted) return;
-    setState(() {
-      _ffmpegPath = ffmpeg;
-      _availableCodecs = codecs;
-    });
-    unawaited(
-      _soundboard.configure(
-        ffmpegPath: ffmpeg,
-        backend: _captureBackend ?? CaptureBackend.forPlatform(),
-        sampleRate: _activeProfile?.audio.sampleRate ?? 44100,
-        channels: _activeProfile?.audio.channels ?? 2,
-      ),
+    // La ruta normal puede haber cambiado: se vuelve a detectar y se recalcula
+    // la ruta efectiva del perfil activo (sin pisar la ruta del usuario con la
+    // carpeta fija de AAC+).
+    await _refreshFfmpegRouting(
+      active: _activeProfile,
+      redetectNormal: true,
+      redetectAac: true,
     );
     await refreshDevices();
   }
@@ -403,6 +487,27 @@ class _StudioHomeState extends State<StudioHome> {
     final problems = profile.validate();
     if (problems.isNotEmpty) {
       _showMessage(problems.first);
+      return;
+    }
+
+    // Se vuelve a resolver la ruta justo antes de emitir: el binario fijo pudo
+    // desaparecer (o cambiar) desde el arranque, y un perfil AAC+ guardado no
+    // debe caer en silencio al FFmpeg normal.
+    await _refreshFfmpegRouting(
+      active: profile,
+      redetectNormal:
+          _normalFfmpegPath.isEmpty || !File(_normalFfmpegPath).existsSync(),
+      redetectAac: profile.audio.codec == AudioCodec.aacPlus,
+    );
+
+    if (profile.audio.codec == AudioCodec.aacPlus && !_aacFfmpegUsable) {
+      _showMessage(
+        '${profile.audio.codec.label} usa el FFmpeg fijo de '
+        '${ProfileStore.aacFfmpegPath}, pero ahi no hay un binario con '
+        'libfdk_aac. Copia una build nonfree en esa carpeta o elegi MP3/AAC-LC '
+        'en la emisora. No se usara el FFmpeg normal para AAC+.',
+        isError: true,
+      );
       return;
     }
     if (_ffmpegPath.isEmpty) {
@@ -940,15 +1045,13 @@ class _StudioHomeState extends State<StudioHome> {
                             _settings.lastProfileId = active?.id ?? '';
                           });
                           await _saveProfiles();
-                          unawaited(
-                            _soundboard.configure(
-                              ffmpegPath: _ffmpegPath,
-                              backend:
-                                  _captureBackend ??
-                                  CaptureBackend.forPlatform(),
-                              sampleRate: active?.audio.sampleRate ?? 44100,
-                              channels: active?.audio.channels ?? 2,
-                            ),
+                          // Al cambiar de emisora se vuelve a resolver el
+                          // FFmpeg: AAC+ usa la carpeta fija y MP3/AAC-LC
+                          // regresan al FFmpeg normal del usuario.
+                          await _refreshFfmpegRouting(
+                            active: active,
+                            redetectNormal: false,
+                            redetectAac: true,
                           );
                           await _startPreview();
                         },
@@ -958,7 +1061,16 @@ class _StudioHomeState extends State<StudioHome> {
                         settings: _settings,
                         devices: _devices,
                         captureBackend: _captureBackend,
-                        ffmpegPath: _ffmpegPath,
+                        // Ajustes edita y muestra la ruta NORMAL. La carpeta
+                        // fija de AAC+ tiene su propio estado en la misma
+                        // pantalla y nunca reemplaza este campo.
+                        ffmpegPath: _normalFfmpegPath,
+                        aacFfmpegReady: _aacFfmpegUsable,
+                        onRefreshAac: () => _refreshFfmpegRouting(
+                          active: _activeProfile,
+                          redetectNormal: false,
+                          redetectAac: true,
+                        ),
                         onChanged: (s) async {
                           setState(() => _settings = s);
                           // Se aplica al instante si ya se esta al aire.
@@ -1037,7 +1149,7 @@ class _TopBar extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           const Text(
-            'XTREME STUDIO',
+            'XTREME STUDIO CAST',
             style: TextStyle(
               fontWeight: FontWeight.w800,
               letterSpacing: 1.4,

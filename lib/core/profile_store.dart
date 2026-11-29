@@ -135,6 +135,46 @@ class ProfileStore {
     }
   }
 
+  /// Resuelve que FFmpeg debe usar un perfil segun su codec.
+  ///
+  /// Es pura a proposito: no consulta el disco ni modifica
+  /// `settings.ffmpegPath`. El llamador calcula [aacAvailable] una sola vez
+  /// (la carpeta fija existe y su binario reporta `libfdk_aac`) y pasa la ruta
+  /// normal que el usuario tenia configurada.
+  ///
+  /// - AAC+ usa **solo** la carpeta fija. Si no esta disponible devuelve vacio
+  ///   para que la emision falle con un mensaje claro en lugar de caer al
+  ///   FFmpeg normal.
+  /// - MP3 y AAC-LC vuelven siempre a la ruta normal, sin quedar "pegados" al
+  ///   binario nonfree despues de usar una emisora AAC+.
+  static String resolveFfmpegForCodec({
+    required AudioCodec codec,
+    required String normalPath,
+    String? aacPath,
+    required bool aacAvailable,
+  }) {
+    if (codec != AudioCodec.aacPlus) return normalPath.trim();
+    if (!aacAvailable) return '';
+    return (aacPath ?? aacFfmpegPath).trim();
+  }
+
+  /// Combina los codecs del FFmpeg normal con los de la carpeta fija.
+  ///
+  /// AAC+ se ofrece solo si la carpeta fija existe y reporta `libfdk_aac`
+  /// ([fixedAacPlus]). Aunque otro FFmpeg del sistema tuviera ese encoder, el
+  /// flujo aprobado para AAC+ es el binario fijo; no se ofrece por otra via.
+  static Set<AudioCodec> availableCodecsFor({
+    required Set<AudioCodec> normalCodecs,
+    required Set<AudioCodec> fixedCodecs,
+    required bool fixedAacPlus,
+  }) {
+    final codecs = <AudioCodec>{...normalCodecs, ...fixedCodecs};
+    if (!fixedAacPlus) codecs.remove(AudioCodec.aacPlus);
+    // Sin ninguna opcion el editor quedaria vacio; MP3 es el minimo historico.
+    if (codecs.isEmpty) codecs.add(AudioCodec.mp3);
+    return codecs;
+  }
+
   File get profilesFile =>
       File('${base.path}${Platform.pathSeparator}profiles.json');
   File get settingsFile =>
@@ -396,20 +436,32 @@ class ProfileStore {
   }
 
   /// Busca ffmpeg en el sistema. Devuelve la ruta o vacio si no aparece.
-  static Future<String> findFfmpeg(String preferred) async {
+  ///
+  /// Con [includeAacFolder] en `false` la carpeta fija de AAC+ no participa de
+  /// la busqueda: se usa para encontrar el FFmpeg **normal** de MP3/AAC-LC sin
+  /// confundirlo con el binario nonfree reservado para AAC+.
+  static Future<String> findFfmpeg(
+    String preferred, {
+    bool includeAacFolder = true,
+  }) async {
     // Cuidado: en Dart `File('').existsSync()` devuelve `true`, porque la
     // cadena vacia apunta al directorio actual. Sin esta comprobacion previa,
     // pasar '' (el caso de "autodetectar") devolvia '' de inmediato y **nunca**
     // se buscaba nada.
     final candidate = preferred.trim();
-    if (candidate.isNotEmpty && File(candidate).existsSync()) {
+    final preferredIsAac = candidate.isNotEmpty && isAacFfmpegPath(candidate);
+    if (candidate.isNotEmpty &&
+        File(candidate).existsSync() &&
+        (includeAacFolder || !preferredIsAac)) {
       return candidate;
     }
 
     // Carpeta fija para AAC+ (fuera del bundle portable). Se revisa antes que
     // el FFmpeg empaquetado: si el usuario instalo una build con libfdk_aac,
-    // esa es la que debe usar la app.
-    if (File(aacFfmpegPath).existsSync()) return aacFfmpegPath;
+    // esa es la que debe usar la app para las emisoras AAC+.
+    if (includeAacFolder && File(aacFfmpegPath).existsSync()) {
+      return aacFfmpegPath;
+    }
 
     final exe = Platform.isWindows ? 'ffmpeg.exe' : 'ffmpeg';
 
@@ -471,6 +523,18 @@ class ProfileStore {
     }
 
     return '';
+  }
+
+  /// Busca el FFmpeg normal, sin considerar la carpeta fija de AAC+.
+  ///
+  /// La carpeta fija se reserva para los perfiles AAC+. Si `preferred` apunta
+  /// ahi (por ejemplo, porque una version anterior la guardo como ruta normal),
+  /// se ignora y se busca una build estandar para MP3/AAC-LC.
+  static Future<String> findNormalFfmpeg(String preferred) async {
+    final found = await findFfmpeg(preferred, includeAacFolder: false);
+    // El PATH podria devolver la misma ruta fija: se descarta para no volver a
+    // confundir el FFmpeg normal con el binario reservado a AAC+.
+    return isAacFfmpegPath(found) ? '' : found;
   }
 
   /// Expone la busqueda ascendente para poder verificarla en las pruebas.

@@ -94,6 +94,8 @@ class _SoundboardScreenState extends State<SoundboardScreen> {
               _controls(),
               const SizedBox(height: 14),
               _banner(),
+              const SizedBox(height: 14),
+              _automationPanel(),
               const SizedBox(height: 18),
               _grid(),
               const SizedBox(height: 14),
@@ -111,44 +113,66 @@ class _SoundboardScreenState extends State<SoundboardScreen> {
   }
 
   Widget _header() {
-    return Row(
+    final icon = Container(
+      width: 42,
+      height: 42,
+      decoration: BoxDecoration(
+        color: AppColors.accent.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: const Icon(Icons.library_music, color: AppColors.accent),
+    );
+    const titles = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          width: 42,
-          height: 42,
-          decoration: BoxDecoration(
-            color: AppColors.accent.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: const Icon(Icons.library_music, color: AppColors.accent),
+        Text(
+          'Soundboard',
+          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
         ),
-        const SizedBox(width: 12),
-        const Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Soundboard',
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
-              ),
-              Text(
-                'Jingles para el aire y cue local para escucharlos antes.',
-                style: TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 12.5,
-                ),
-              ),
-            ],
-          ),
-        ),
-        FilledButton.icon(
-          onPressed: c.mixer.isActive || c.pads.any((p) => c.isCueing(p.id))
-              ? c.stopAll
-              : null,
-          icon: const Icon(Icons.stop_circle_outlined, size: 18),
-          label: const Text('DETENER TODO'),
+        Text(
+          'Jingles para el aire y cue local para escucharlos antes.',
+          style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
         ),
       ],
+    );
+    final stopButton = FilledButton.icon(
+      onPressed:
+          c.mixer.isActive ||
+              c.pads.any((p) => c.isCueing(p.id)) ||
+              c.automationSequenceActive
+          ? c.stopAll
+          : null,
+      icon: const Icon(Icons.stop_circle_outlined, size: 18),
+      label: const Text('DETENER TODO'),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 640) {
+          return Row(
+            children: [
+              icon,
+              const SizedBox(width: 12),
+              const Expanded(child: titles),
+              stopButton,
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                icon,
+                const SizedBox(width: 12),
+                const Expanded(child: titles),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Align(alignment: Alignment.centerLeft, child: stopButton),
+          ],
+        );
+      },
     );
   }
 
@@ -302,10 +326,267 @@ class _SoundboardScreenState extends State<SoundboardScreen> {
     );
   }
 
+  Widget _automationPanel() {
+    final automation = c.automation;
+    final status = c.automationStatus;
+    final playing = c.automationPlayingPad;
+    final next = c.automationNextIn;
+    final statusColor = switch (status) {
+      SoundboardAutomationStatus.paused => AppColors.textMuted,
+      SoundboardAutomationStatus.waitingForAir => AppColors.accent,
+      SoundboardAutomationStatus.playing => AppColors.live,
+      SoundboardAutomationStatus.waitingInterval => AppColors.warning,
+    };
+    final statusText = switch (status) {
+      SoundboardAutomationStatus.paused => 'En pausa',
+      SoundboardAutomationStatus.waitingForAir => 'Esperando al aire',
+      SoundboardAutomationStatus.playing =>
+        'Sonando: ${playing?.name ?? 'pad'}',
+      SoundboardAutomationStatus.waitingInterval =>
+        'Próximo en ${_formatNext(next ?? Duration.zero)}',
+    };
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.auto_mode, size: 18, color: AppColors.accent),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Automatización',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                ),
+              ),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.12),
+                    border: Border.all(
+                      color: statusColor.withValues(alpha: 0.45),
+                    ),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    statusText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: statusColor,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Suena un pad por vez, completo. El intervalo empieza al terminar '
+            'el jingle y la secuencia se repite hasta detenerla.',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 11),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 18,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 250,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Intervalo entre pads',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '${_formatMinutes(automation.intervalMinutes)} min',
+                          style: const TextStyle(
+                            color: AppColors.accent,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: automation.intervalMinutes.clamp(1.0, 60.0),
+                      min: 1,
+                      max: 60,
+                      divisions: 59,
+                      activeColor: AppColors.accent,
+                      onChanged: c.setAutomationIntervalMinutes,
+                    ),
+                  ],
+                ),
+              ),
+              SegmentedButton<SoundboardAutoOrder>(
+                segments: const [
+                  ButtonSegment(
+                    value: SoundboardAutoOrder.sequential,
+                    icon: Icon(Icons.format_list_numbered, size: 15),
+                    label: Text('Secuencial'),
+                  ),
+                  ButtonSegment(
+                    value: SoundboardAutoOrder.random,
+                    icon: Icon(Icons.shuffle, size: 15),
+                    label: Text('Aleatorio'),
+                  ),
+                ],
+                selected: {automation.order},
+                showSelectedIcon: false,
+                style: const ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11.5)),
+                ),
+                onSelectionChanged: (selection) =>
+                    c.setAutomationOrder(selection.first),
+              ),
+              SizedBox(
+                width: 235,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text(
+                      'Activar automatización',
+                      style: TextStyle(fontSize: 12.5),
+                    ),
+                    subtitle: const Text(
+                      'Arranca sola al entrar al aire.',
+                      style: TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 10.5,
+                      ),
+                    ),
+                    value: automation.enabled,
+                    activeThumbColor: AppColors.accent,
+                    onChanged: c.setAutomationEnabled,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final perRow = constraints.maxWidth >= 700
+                  ? 4
+                  : constraints.maxWidth >= 470
+                  ? 3
+                  : 2;
+              const spacing = 8.0;
+              final itemWidth =
+                  (constraints.maxWidth - spacing * (perRow - 1)) / perRow;
+              return Wrap(
+                spacing: spacing,
+                runSpacing: 2,
+                children: [
+                  for (final pad in c.pads)
+                    SizedBox(
+                      width: itemWidth,
+                      child: _automationPadCheckbox(pad),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _automationPadCheckbox(SoundboardPad pad) {
+    final assigned = pad.assigned;
+    final selected = assigned && c.isAutomationPadSelected(pad.id);
+    final label = assigned
+        ? '${pad.keyLabel} · ${pad.name}'
+        : '${pad.keyLabel} · sin jingle';
+    final labelStyle = TextStyle(
+      fontSize: 11.5,
+      color: assigned ? AppColors.textPrimary : AppColors.textMuted,
+    );
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: assigned
+            ? () => c.setAutomationPadSelected(pad.id, !selected)
+            : null,
+        borderRadius: BorderRadius.circular(6),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 36,
+                height: 36,
+                child: Checkbox(
+                  value: selected,
+                  onChanged: assigned
+                      ? (value) =>
+                            c.setAutomationPadSelected(pad.id, value ?? false)
+                      : null,
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  activeColor: AppColors.accent,
+                ),
+              ),
+              const SizedBox(width: 2),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: labelStyle,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _formatMinutes(double minutes) => minutes == minutes.roundToDouble()
+      ? '${minutes.round()}'
+      : minutes.toStringAsFixed(1);
+
+  String _formatNext(Duration duration) {
+    final total = duration.inSeconds;
+    return '${total ~/ 60}:${(total % 60).toString().padLeft(2, '0')}';
+  }
+
   Widget _grid() {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 1000 ? 4 : 2;
+        final columns = constraints.maxWidth >= 1000
+            ? 4
+            : constraints.maxWidth >= 560
+            ? 2
+            : 1;
         return GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -314,7 +595,11 @@ class _SoundboardScreenState extends State<SoundboardScreen> {
             crossAxisCount: columns,
             mainAxisSpacing: 10,
             crossAxisSpacing: 10,
-            childAspectRatio: columns == 4 ? 1.55 : 2.1,
+            childAspectRatio: columns == 4
+                ? 1.55
+                : columns == 1
+                ? 2.3
+                : 2.1,
           ),
           itemBuilder: (context, index) {
             final pad = c.pads[index];

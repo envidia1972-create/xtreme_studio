@@ -625,9 +625,13 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
     final codecs = widget.availableCodecs.isEmpty
         ? const {AudioCodec.mp3}
         : widget.availableCodecs;
-    _codec = e != null && codecs.contains(e.audio.codec)
-        ? e.audio.codec
-        : AudioCodec.mp3;
+    final fallback = codecs.contains(AudioCodec.mp3)
+        ? AudioCodec.mp3
+        : (codecs.isEmpty ? AudioCodec.mp3 : codecs.first);
+    // Un perfil guardado conserva su codec aunque el FFmpeg de soporte ya no
+    // este: se avisa en el editor y se falla al emitir. Degradarlo a MP3 en
+    // silencio haria que la emisora "pareciera" funcionar con otro formato.
+    _codec = e?.audio.codec ?? fallback;
     _bitrate = e?.audio.bitrateKbps ?? 128;
     if (!_codec.bitrateOptions.contains(_bitrate)) {
       _bitrate = _codec.bitrateOptions.contains(128)
@@ -752,6 +756,9 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final isNew = widget.existing == null;
+    final available = widget.availableCodecs.isEmpty
+        ? const {AudioCodec.mp3}
+        : widget.availableCodecs;
 
     return AlertDialog(
       backgroundColor: AppColors.surface,
@@ -978,17 +985,22 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
                     Expanded(
                       child: DropdownButtonFormField<AudioCodec>(
                         initialValue: _codec,
+                        isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: 'Codec del stream',
                         ),
                         dropdownColor: AppColors.surfaceAlt,
                         items: [
                           for (final c in AudioCodec.values)
-                            if ((widget.availableCodecs.isEmpty
-                                    ? const {AudioCodec.mp3}
-                                    : widget.availableCodecs)
-                                .contains(c))
-                              DropdownMenuItem(value: c, child: Text(c.label)),
+                            if (available.contains(c) || c == _codec)
+                              DropdownMenuItem(
+                                value: c,
+                                // Un codec guardado sin soporte se muestra
+                                // para no cambiarlo en silencio, pero no se
+                                // puede volver a elegir.
+                                enabled: available.contains(c),
+                                child: Text(c.label),
+                              ),
                         ],
                         onChanged: (v) {
                           if (v == null) return;
@@ -1007,6 +1019,7 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
                     Expanded(
                       child: DropdownButtonFormField<int>(
                         initialValue: _bitrate,
+                        isExpanded: true,
                         decoration: const InputDecoration(labelText: 'Bitrate'),
                         dropdownColor: AppColors.surfaceAlt,
                         items: [
@@ -1020,6 +1033,7 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
                     Expanded(
                       child: DropdownButtonFormField<int>(
                         initialValue: _sampleRate,
+                        isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: 'Frecuencia',
                         ),
@@ -1039,6 +1053,7 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
                     Expanded(
                       child: DropdownButtonFormField<int>(
                         initialValue: _channels,
+                        isExpanded: true,
                         decoration: const InputDecoration(labelText: 'Canales'),
                         dropdownColor: AppColors.surfaceAlt,
                         items: const [
@@ -1050,21 +1065,36 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
                     ),
                   ],
                 ),
-                if (!widget.availableCodecs.contains(_codec))
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8),
+                if (!available.contains(_codec))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
                     child: Text(
                       'Este FFmpeg no trae el encoder elegido. Se puede guardar '
                       'el perfil, pero no saldra al aire hasta instalar una '
-                      'build que lo incluya (AAC+ necesita libfdk_aac).',
-                      style: TextStyle(
+                      'build que lo incluya. AAC+ necesita libfdk_aac en la '
+                      'carpeta fija: ${ProfileStore.aacFfmpegPath}',
+                      style: const TextStyle(
                         color: AppColors.warning,
                         fontSize: 11.5,
                         height: 1.35,
                       ),
                     ),
                   )
-                else if (!widget.availableCodecs.contains(AudioCodec.aacPlus))
+                else if (_codec == AudioCodec.aacPlus)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      'AAC+ usa automaticamente el FFmpeg fijo de '
+                      '${ProfileStore.aacFfmpegPath}. La ruta normal de Ajustes '
+                      'se conserva para MP3 y AAC-LC.',
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 11.5,
+                        height: 1.35,
+                      ),
+                    ),
+                  )
+                else if (!available.contains(AudioCodec.aacPlus))
                   const Padding(
                     padding: EdgeInsets.only(top: 8),
                     child: Text(
