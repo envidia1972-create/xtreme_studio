@@ -65,14 +65,28 @@ Future<void> main() async {
     script.writeAsStringSync(UpdateInstaller.buildLinuxUpdaterScript());
     Process.runSync('chmod', ['700', script.path]);
 
+    // Marcador de arranque del propio actualizador (cuarto argumento). La app lo
+    // espera antes de cerrarse: si no aparece, no cierra la aplicacion.
+    final scriptMarker = File('${root.path}/updater-started.txt');
+
     final result = await Process.run(
       '/bin/sh',
-      [script.path, '999999', archive.path, dest.path],
+      [
+        script.path,
+        '999999',
+        archive.path,
+        dest.path,
+        scriptMarker.path,
+      ],
       environment: {'HOME': home.path},
     );
     stdout.write(result.stdout);
     stderr.write(result.stderr);
     check(result.exitCode == 0, 'el actualizador termina sin errores');
+    check(
+      scriptMarker.existsSync(),
+      'el actualizador confirma su arranque con el marcador',
+    );
 
     final marker = File('${dest.path}/started.txt');
     for (var i = 0; i < 30 && !marker.existsSync(); i++) {

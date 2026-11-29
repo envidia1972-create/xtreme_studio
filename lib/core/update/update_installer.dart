@@ -145,6 +145,7 @@ class UpdateInstaller {
     required UpdateInfo info,
     required int processId,
     Directory? destination,
+    Duration startTimeout = const Duration(seconds: 25),
   }) async {
     if (!Platform.isLinux) {
       throw UpdateException(
@@ -157,18 +158,47 @@ class UpdateInstaller {
     final dest = destination ?? installDirectory;
     await ensureWritable(dest);
 
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final temp = Directory.systemTemp.path;
     final script = File(
-      '${Directory.systemTemp.path}${Platform.pathSeparator}'
-      'xtreme-update-${DateTime.now().microsecondsSinceEpoch}.sh',
+      '$temp${Platform.pathSeparator}xtreme-update-$stamp.sh',
     );
+    final marker = File(
+      '$temp${Platform.pathSeparator}xtreme-update-$stamp.started',
+    );
+
     await script.writeAsString(buildLinuxUpdaterScript(), flush: true);
+    if (marker.existsSync()) {
+      try {
+        await marker.delete();
+      } catch (_) {}
+    }
     await Process.run('chmod', ['700', script.path]);
     await Process.start('/bin/sh', [
       script.path,
       '$processId',
       archive.path,
       dest.path,
+      marker.path,
     ], mode: ProcessStartMode.detached);
+
+    // Igual que en Windows: se confirma que el script arranco antes de cerrar.
+    final deadline = DateTime.now().add(startTimeout);
+    while (DateTime.now().isBefore(deadline)) {
+      if (marker.existsSync()) {
+        try {
+          await marker.delete();
+        } catch (_) {}
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    }
+
+    throw UpdateException(
+      'El actualizador no arranco. La aplicacion no se cerro para no dejarte '
+      'sin nada. Proba de nuevo; si vuelve a pasar, cerra la app y descomprimi '
+      'la actualizacion a mano en ${dest.path}.',
+    );
   }
 
   /// Script que se ejecuta fuera de la app en Linux. Se expone para poder
@@ -177,12 +207,21 @@ class UpdateInstaller {
     return r'''
 #!/bin/sh
 # Actualizador portable de Xtreme Studio Cast para Linux.
-# Uso: xtreme-update.sh <pid> <tar.gz> <carpeta-bundle>
+# Uso: xtreme-update.sh <pid> <tar.gz> <carpeta-bundle> [marcador]
+#
+# El cuarto argumento es un archivo que el script crea apenas arranca. La app lo
+# espera antes de cerrarse: sin esa confirmacion, si el proceso hijo no llegaba a
+# iniciarse, la app se cerraba igual y la actualizacion no se aplicaba nunca.
 set -u
 pid="$1"
 archive="$2"
 dest="$3"
+marker="${4:-}"
 backup=""
+
+if [ -n "$marker" ]; then
+  printf '%s' "$$" > "$marker" 2>/dev/null || true
+fi
 
 log="$HOME/.xtreme_studio/update.log"
 mkdir -p "$HOME/.xtreme_studio" 2>/dev/null || log="${TMPDIR:-/tmp}/xtreme-update.log"

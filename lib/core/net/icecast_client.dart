@@ -19,6 +19,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../diagnostic_log.dart';
+
 /// Forma de abrir la conexion TCP. Inyectable para poder probar sin red.
 typedef SocketConnector =
     Future<Socket> Function(
@@ -134,6 +136,10 @@ class IcecastClient {
   int _bytesSent = 0;
   int get bytesSent => _bytesSent;
 
+  /// Momento del ultimo `flush` completado. Sirve para decir cuanto tiempo
+  /// estuvo el envio sin drenar cuando la conexion se da por perdida.
+  DateTime? _lastFlushAt;
+
   /// Usuario que se envia en el Basic auth.
   ///
   /// Icecast usa `source` por convencion; si el DJ deja el campo vacio no tiene
@@ -208,8 +214,8 @@ class IcecastClient {
     // por el flujo de lectura. Sin observarlo, Dart los trata como error no
     // capturado y cierra la app en plena emision.
     unawaited(
-      socket.done.catchError((Object _) {
-        _onSocketDown();
+      socket.done.catchError((Object e) {
+        _onSocketDown('fallo la escritura en el socket: $e');
       }),
     );
 
@@ -264,8 +270,8 @@ class IcecastClient {
     try {
       socket.add(audio);
       _bytesSent += audio.length;
-    } catch (_) {
-      _onSocketDown();
+    } catch (e) {
+      _onSocketDown('el sistema rechazo el envio: $e');
     }
   }
 
@@ -276,13 +282,23 @@ class IcecastClient {
   /// sigue mostrando "AL AIRE" sin que nadie reciba audio. `flush` completa
   /// solo cuando el sistema acepta los datos; si no completa en [timeout], se
   /// da la conexion por perdida para que el motor reconecte.
+  ///
+  /// El motivo se registra por separado: un envio estancado y un cierre del
+  /// servidor producen el mismo aviso en la interfaz, pero no son lo mismo.
   Future<void> flush({Duration timeout = const Duration(seconds: 5)}) async {
     final socket = _socket;
     if (socket == null || !_connected) return;
     try {
       await socket.flush().timeout(timeout);
-    } catch (_) {
-      _onSocketDown();
+      _lastFlushAt = DateTime.now();
+    } on TimeoutException {
+      _onSocketDown(
+        'el envio no dreno en ${timeout.inSeconds} s '
+        '(ultimo envio aceptado hace '
+        '${_lastFlushAt == null ? '?' : '${DateTime.now().difference(_lastFlushAt!).inSeconds} s'})',
+      );
+    } catch (e) {
+      _onSocketDown('fallo al vaciar el envio: $e');
     }
   }
 
@@ -434,7 +450,7 @@ class IcecastClient {
       onError: (Object e) {
         if (headersComplete) {
           // Estabamos al aire y se cayo la conexion.
-          _onSocketDown();
+          _onSocketDown('el servidor devolvio un error de red: $e');
           return;
         }
         if (!completer.isCompleted) {
@@ -445,7 +461,7 @@ class IcecastClient {
       },
       onDone: () {
         if (headersComplete) {
-          _onSocketDown();
+          _onSocketDown('el servidor cerro la conexion');
           return;
         }
         // Se cerro sin mandar `\r\n\r\n`: se intenta interpretar lo recibido.
@@ -499,9 +515,16 @@ class IcecastClient {
     }
   }
 
-  void _onSocketDown() {
+  void _onSocketDown(String reason) {
     if (_socketClosed) return;
     _socketClosed = true;
+    // Se registra SIEMPRE, antes de descartar la conexion: el aviso que ve el DJ
+    // es el mismo en todos los casos, y sin este detalle no hay forma de saber
+    // si corto el servidor o si se estanco nuestro propio envio.
+    DiagnosticLog.instance?.write(
+      'red',
+      'conexion perdida ($reason); enviados ${(_bytesSent / 1024).round()} KB',
+    );
     if (!_connected) return;
     _connected = false;
     if (!_connectionLost.isClosed) _connectionLost.add(null);

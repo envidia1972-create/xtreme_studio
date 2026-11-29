@@ -151,8 +151,8 @@ class ShoutcastClient {
     _socket = socket;
     // Ver comentario en IcecastClient: los EPIPE llegan por `done`.
     unawaited(
-      socket.done.catchError((Object _) {
-        _onSocketDown();
+      socket.done.catchError((Object e) {
+        _onSocketDown('fallo la escritura en el socket: $e');
       }),
     );
 
@@ -179,14 +179,14 @@ class ShoutcastClient {
           if (!lineCompleter.isCompleted) {
             lineCompleter.completeError(IcecastException('Error de red: $e'));
           } else {
-            _onSocketDown();
+            _onSocketDown('el servidor devolvio un error de red: $e');
           }
         },
         onDone: () {
           if (!lineCompleter.isCompleted) {
             lineCompleter.complete(latin1.decode(buffer, allowInvalid: true));
           } else {
-            _onSocketDown();
+            _onSocketDown('el servidor cerro la conexion');
           }
         },
         cancelOnError: false,
@@ -261,8 +261,8 @@ class ShoutcastClient {
     try {
       socket.add(audio);
       _bytesSent += audio.length;
-    } catch (_) {
-      _onSocketDown();
+    } catch (e) {
+      _onSocketDown('el sistema rechazo el envio: $e');
     }
   }
 
@@ -276,8 +276,12 @@ class ShoutcastClient {
     if (socket == null || !_connected) return;
     try {
       await socket.flush().timeout(timeout);
-    } catch (_) {
-      _onSocketDown();
+    } on TimeoutException {
+      _onSocketDown(
+        'el envio no dreno en ${timeout.inSeconds} s',
+      );
+    } catch (e) {
+      _onSocketDown('fallo al vaciar el envio: $e');
     }
   }
 
@@ -461,9 +465,17 @@ class ShoutcastClient {
   }
 
   /// Marca la conexion como caida y avisa una sola vez.
-  void _onSocketDown() {
+  ///
+  /// El motivo queda en el registro: la interfaz muestra siempre el mismo
+  /// aviso, y sin el detalle no se distingue un cierre del servidor de un
+  /// envio propio estancado.
+  void _onSocketDown(String reason) {
     if (_socketClosed) return;
     _socketClosed = true;
+    DiagnosticLog.instance?.write(
+      'red',
+      'conexion perdida ($reason); enviados ${(_bytesSent / 1024).round()} KB',
+    );
     if (!_connected) return;
     _connected = false;
     if (!_connectionLost.isClosed) _connectionLost.add(null);
