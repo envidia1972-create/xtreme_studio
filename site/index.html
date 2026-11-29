@@ -122,7 +122,7 @@
       <div class="container demo-wrap">
         <div class="demo-copy reveal">
           <p class="eyebrow">Video demo</p>
-          <h2>Conocelo en 2 minutos.</h2>
+          <h2>Conocelo en menos de 3 minutos.</h2>
           <p>Emisión, emisoras, audio, códecs y soundboard. Las pantallas reales de la app, sin vueltas.</p>
           <div class="demo-actions">
             <a class="btn btn-primary" href="assets/xtreme-studio-demo.mp4" download>Descargar video</a>
@@ -187,7 +187,7 @@
           <article class="feature-card reveal">
             <span class="feature-icon"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/><path d="M12 8v4l3 2"/></svg></span>
             <h3>Actualizaciones integradas</h3>
-            <p>La app avisa cuando hay una versión nueva y se actualiza con un clic en Windows.</p>
+            <p>La app avisa cuando hay una versión nueva y se actualiza con un clic en Windows y Linux.</p>
           </article>
         </div>
       </div>
@@ -242,6 +242,7 @@
               <code id="release-checksum">11db6ca0c890716f008ddffb002362baf5829a2bb1a5dc39d74db247d60b9953</code>
               <button class="copy-button" id="copy-checksum" type="button" aria-label="Copiar checksum">Copiar</button>
             </div>
+            <a class="text-link checksums-link" data-checksums href="https://github.com/envidia1972-create/xtreme_studio/releases/download/v0.1.6/checksums.txt" target="_blank" rel="noopener">Todos los checksums (checksums.txt) <span>↗</span></a>
             <p class="small-note">¿Windows lo bloquea? <a href="https://github.com/envidia1972-create/xtreme_studio/blob/master/README.md#windows-bloquea-el-exe-descargado" target="_blank" rel="noopener">Mirá cómo desbloquearlo</a>. El ejecutable no está firmado; verificá el SHA-256 antes de ejecutar.</p>
           </div>
           <aside class="download-aside">
@@ -253,17 +254,22 @@
             </ol>
             <div class="aside-note">
               <strong>Actualizaciones</strong>
-              <p>La versión 0.1.5 incluye el actualizador en Windows y Linux y la carpeta fija para AAC+. Las próximas versiones se instalan desde la app.</p>
+              <p>La versión 0.1.6 incluye el actualizador en Windows y Linux y la carpeta fija para AAC+. Las próximas versiones se instalan desde la app.</p>
             </div>
           </aside>
         </div>
 
         <div class="linux-card reveal">
-          <div>
+          <div class="linux-copy">
             <p class="eyebrow">Linux x64</p>
             <h3>Paquete portable con actualizador</h3>
             <p>Descargá el <code>.tar.gz</code>, extraelo en una carpeta tuya y ejecutá <code>./xtreme_studio</code>. Las próximas versiones se instalan desde la app, sin volver a compilar.</p>
             <p class="linux-meta" id="linux-release-meta">v0.1.6 · 80,0 MB · actualización automática</p>
+            <div class="checksum linux-checksum">
+              <span>SHA-256</span>
+              <code id="linux-checksum">c53739bd4fcfb7d7583a637b96b1bedb8c61cb6d7e9bb950bf084513fea67c4f</code>
+              <button class="copy-button" id="copy-linux-checksum" type="button" aria-label="Copiar checksum de Linux">Copiar</button>
+            </div>
           </div>
           <div class="linux-actions">
             <a class="btn btn-primary" id="linux-download" href="https://github.com/envidia1972-create/xtreme_studio/releases/download/v0.1.6/XtremeStudioCast-0.1.6-linux-x64.tar.gz" target="_blank" rel="noopener">Descargar .tar.gz</a>
@@ -290,7 +296,7 @@
           <article class="release-card reveal">
             <div class="release-head">
               <span class="version">v0.1.6</span>
-              <time datetime="2026-11-26">26 nov 2026</time>
+              <time datetime="2026-11-25">25 nov 2026</time>
             </div>
             <h3>Xtreme Studio Cast y pads con toggle</h3>
             <ul>
@@ -363,11 +369,11 @@
           <details class="tutorial reveal">
             <summary><span class="tutorial-num">04</span><span>Actualizar la app</span><span class="summary-icon">+</span></summary>
             <div class="tutorial-body">
-              <p>En Windows, la app comprueba si hay una versión nueva al arrancar. Cuando aparece el aviso, salí del aire y pulsá <strong>Actualizar</strong>.</p>
+              <p>En Windows y Linux, la app comprueba si hay una versión nueva al arrancar. Cuando aparece el aviso, salí del aire y pulsá <strong>Actualizar</strong>.</p>
               <ul>
                 <li>La descarga se verifica con SHA-256.</li>
                 <li>Se guarda una copia de seguridad antes de reemplazar los archivos.</li>
-                <li>En Linux, por ahora, la actualización es manual compilando el proyecto.</li>
+                <li>En Linux, el paquete se reemplaza solo; tus datos quedan en <code>~/.xtreme_studio</code>.</li>
               </ul>
             </div>
           </details>
@@ -394,8 +400,8 @@
             <p>Tutoriales paso a paso, novedades y transmisiones en vivo. Si el canal todavía no tiene el video que buscás, pedilo en la comunidad.</p>
           </div>
           <div class="youtube-actions">
-            <a class="btn btn-light" data-youtube href="https://www.youtube.com/@XtremeStudio" target="_blank" rel="noopener">Ver canal</a>
-            <a class="btn btn-outline-light" data-youtube href="https://www.youtube.com/@XtremeStudio?sub_confirmation=1" target="_blank" rel="noopener">Suscribirme</a>
+            <a class="btn btn-light" data-youtube href="https://www.youtube.com/@Xtremestudiocast" target="_blank" rel="noopener">Ver canal</a>
+            <a class="btn btn-outline-light" data-youtube="subscribe" href="https://www.youtube.com/@Xtremestudiocast?sub_confirmation=1" target="_blank" rel="noopener">Suscribirme</a>
           </div>
         </div>
       </div>
@@ -469,7 +475,7 @@
         </div>
         <div class="values-card reveal">
           <div><strong>Local-first</strong><span>Tus emisoras y claves viven en tu equipo.</span></div>
-          <div><strong>Sin intermediarios</strong><span>El audio no pasa por servidores nuestros.</span></div>
+          <div><strong>Directo a tu servidor</strong><span>El audio no pasa por servidores nuestros.</span></div>
           <div><strong>Abierto al feedback</strong><span>Las ideas se discuten en GitHub.</span></div>
           <div><strong>Windows + Linux</strong><span>El mismo motor en las dos plataformas.</span></div>
         </div>
@@ -486,7 +492,7 @@
         <details class="faq reveal"><summary>¿Funciona con mi hosting?<span>+</span></summary><p>Si habla Icecast2, Shoutcast v1/v2 o es compatible (AzuraCast, Zeno.fm y similares), debería funcionar. Usá “Probar conexión” y, si el tipo de servidor no coincide, la app te lo indica.</p></details>
         <details class="faq reveal"><summary>¿Dónde se guardan mis contraseñas?<span>+</span></summary><p>En tu equipo. En Windows se cifran con DPAPI; en Linux se guardan en un archivo privado con permisos 0600. No se envían a ningún servidor nuestro.</p></details>
         <details class="faq reveal"><summary>¿Cómo actualizo en Windows?<span>+</span></summary><p>La app revisa GitHub Releases al arrancar. Si hay una versión nueva, mostramos un aviso y podés actualizar con un clic. La primera instalación de la versión actual se hace manualmente.</p></details>
-        <details class="faq reveal"><summary>¿Y en Linux?<span>+</span></summary><p>La app funciona en Linux y compila desde el código. El actualizador automático de Linux todavía está pendiente; por ahora se actualiza compilando una versión nueva.</p></details>
+        <details class="faq reveal"><summary>¿Y en Linux?<span>+</span></summary><p>Sí. Descargás el <code>.tar.gz</code> portable, lo extraés y ejecutás <code>./xtreme_studio</code>. La app se actualiza sola desde la interfaz: descarga el paquete, verifica el SHA-256, reemplaza el bundle y se vuelve a abrir. Tus emisoras y claves quedan en <code>~/.xtreme_studio</code>.</p></details>
         <details class="faq reveal"><summary>¿Puedo usar AAC o AAC+?<span>+</span></summary><p>MP3 y AAC-LC funcionan con el FFmpeg incluido. AAC+ necesita una build de FFmpeg con <code>libfdk_aac</code>. Guardala en la carpeta fija que muestra la app (fuera del portable) para que no se pierda al actualizar. Hay una build nofree para Windows y las instrucciones completas en el <a href="manual.html#aac">manual</a>. También podés <a href="https://github.com/AnimMouse/ffmpeg-autobuild/releases/latest" target="_blank" rel="noopener">descargar la build nonfree</a>; leé la advertencia de licencia antes de usarla.</p></details>
       </div>
     </section>
@@ -511,7 +517,7 @@
         <h4>Comunidad</h4>
         <a href="https://github.com/envidia1972-create/xtreme_studio" target="_blank" rel="noopener">GitHub</a>
         <a href="https://github.com/envidia1972-create/xtreme_studio/issues" target="_blank" rel="noopener">Comentarios y sugerencias</a>
-        <a data-youtube href="https://www.youtube.com/@XtremeStudio" target="_blank" rel="noopener">YouTube</a>
+        <a data-youtube href="https://www.youtube.com/@Xtremestudiocast" target="_blank" rel="noopener">YouTube</a>
         <a href="#donar">Apoyar el proyecto</a>
       </div>
       <div class="footer-col">

@@ -1,8 +1,8 @@
-/* Xtreme Studio — interacciones mínimas, sin dependencias. */
+/* Xtreme Studio Cast — interacciones mínimas, sin dependencias. */
 (() => {
   const SITE = {
     repo: 'envidia1972-create/xtreme_studio',
-    youtube: 'https://www.youtube.com/@XtremeStudio',
+    youtube: 'https://www.youtube.com/@Xtremestudiocast',
   };
 
   const $ = (selector, root = document) => root.querySelector(selector);
@@ -19,12 +19,16 @@
     if (Number.isNaN(date.getTime())) return '';
     return new Intl.DateTimeFormat('es-PA', {
       day: 'numeric', month: 'short', year: 'numeric',
+      timeZone: 'America/Panama',
     }).format(date);
   };
 
-  // Enlaces de YouTube configurables en un solo lugar.
+  // Enlaces de YouTube configurables en un solo lugar. El botón de suscripción
+  // conserva su parámetro ?sub_confirmation=1.
   $$('[data-youtube]').forEach((link) => {
-    if (SITE.youtube) link.href = SITE.youtube;
+    if (!SITE.youtube) return;
+    const subscribe = link.dataset.youtube === 'subscribe';
+    link.href = subscribe ? `${SITE.youtube}?sub_confirmation=1` : SITE.youtube;
   });
 
   // Header con borde al hacer scroll.
@@ -50,29 +54,34 @@
   const year = $('#year');
   if (year) year.textContent = String(new Date().getFullYear());
 
-  // Copiar checksum.
-  const copy = $('#copy-checksum');
-  copy?.addEventListener('click', async () => {
-    const text = $('#release-checksum')?.textContent?.trim() || '';
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      copy.textContent = 'Copiado';
-      setTimeout(() => { copy.textContent = 'Copiar'; }, 1600);
-    } catch {
-      // Fallback para navegadores sin permiso de clipboard.
-      const area = document.createElement('textarea');
-      area.value = text;
-      area.style.position = 'fixed';
-      area.style.opacity = '0';
-      document.body.appendChild(area);
-      area.select();
-      document.execCommand('copy');
-      area.remove();
-      copy.textContent = 'Copiado';
-      setTimeout(() => { copy.textContent = 'Copiar'; }, 1600);
-    }
-  });
+  // Copiar checksum (Windows y Linux).
+  const bindCopy = (button, code, label = 'Copiar') => {
+    button?.addEventListener('click', async () => {
+      const text = code?.textContent?.trim() || '';
+      if (!text) return;
+      const done = () => {
+        button.textContent = 'Copiado';
+        setTimeout(() => { button.textContent = label; }, 1600);
+      };
+      try {
+        await navigator.clipboard.writeText(text);
+        done();
+      } catch {
+        // Fallback para navegadores sin permiso de clipboard.
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+        done();
+      }
+    });
+  };
+  bindCopy($('#copy-checksum'), $('#release-checksum'));
+  bindCopy($('#copy-linux-checksum'), $('#linux-checksum'));
 
   // Última release desde la API pública de GitHub.
   const releaseStatus = $('#release-status');
@@ -80,6 +89,8 @@
   const versionLabel = $('#release-version');
   const sizeLabel = $('#release-size');
   const checksumLabel = $('#release-checksum');
+  const linuxChecksumLabel = $('#linux-checksum');
+  const checksumsLinks = $$('[data-checksums]');
   const releaseLink = $('#release-link');
 
   const setStatus = (text) => {
@@ -113,6 +124,10 @@
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const release = await response.json();
       const assets = Array.isArray(release.assets) ? release.assets : [];
+      const checksumsAsset = assets.find((asset) => /checksums?\.txt$/i.test(asset.name));
+      if (checksumsAsset) {
+        checksumsLinks.forEach((link) => { link.href = checksumsAsset.browser_download_url; });
+      }
       const windows = assets.find((asset) =>
         /windows/i.test(asset.name) && /\.zip$/i.test(asset.name));
 
@@ -153,9 +168,14 @@
       } else if (checksumLabel) {
         checksumLabel.textContent = 'Checksum no disponible en esta release';
       }
+
+      if (linux && linuxChecksumLabel) {
+        const linuxHash = await fetchChecksum(release, linux);
+        if (linuxHash) linuxChecksumLabel.textContent = linuxHash;
+      }
     } catch (error) {
       setStatus('No se pudo consultar GitHub en este momento. Usá el enlace de la release para descargar.');
-      console.warn('Xtreme Studio: no se pudo consultar la release', error);
+      console.warn('Xtreme Studio Cast: no se pudo consultar la release', error);
     }
   }
   loadRelease();
@@ -180,7 +200,7 @@
       message,
       '',
       '---',
-      'Enviado desde la web de Xtreme Studio.',
+      'Enviado desde la web de Xtreme Studio Cast.',
     ].filter(Boolean).join('\n');
     const url = `https://github.com/${SITE.repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
     if (note) note.textContent = 'Abriendo GitHub Issues…';
