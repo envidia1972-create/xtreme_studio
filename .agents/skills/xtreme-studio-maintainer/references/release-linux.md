@@ -84,3 +84,30 @@ Actualizar además:
 
 El workflow `Release build` sigue compilando Linux en la nube; si no se corrige
 el problema de CPU, el asset de la próxima release puede volver a fallar.
+
+## Intentos de arreglarlo desde CI (no funcionaron)
+
+Probado en noviembre de 2026, con la barrera `tool/check_linux_cpu_isa.sh`
+como juez. La nota del ejecutable del runner siguió siendo siempre:
+
+```text
+Properties: x86 ISA needed: x86-64-baseline, x86-64-v2, x86-64-v3
+```
+
+1. **`CFLAGS`/`CXXFLAGS` en `tool/build_linux.sh`**: no llega al compilador. El
+   tool de Flutter lanza `cmake` con un entorno propio (`solo CC y CXX`), así
+   que exportar esas variables no tiene efecto.
+2. **`target_compile_options(-march=x86-64 -mtune=generic)` en
+   `linux/CMakeLists.txt`**: sí se aplica a nuestros `.cc`, pero la nota no
+   cambió ni un carácter. Por lo tanto el requisito no lo aportan
+   `main.cc`, `my_application.cc` ni el registrante de plugins. No se aisló
+   cuál de los demás insumos del enlace lo introduce (objetos de arranque del
+   toolchain o bibliotecas del sistema); solo se comprobó que no es el código
+   del proyecto.
+
+Conclusión: **no se puede convertir el asset Linux de CI en baseline con flags
+del proyecto.** La vía correcta sigue siendo compilar en el equipo destino
+(que produce baseline, como se comprobó con la 0.1.7 publicada) y subir ese
+tar. `linux/CMakeLists.txt` conserva el flag porque reduce lo que aportan
+nuestros propios objetos, pero **no alcanza** para pasar la barrera.
+
