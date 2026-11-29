@@ -44,6 +44,21 @@ function(APPLY_STANDARD_SETTINGS TARGET)
   target_compile_options(${TARGET} PRIVATE -Wall -Werror)
   target_compile_options(${TARGET} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-O3>")
   target_compile_definitions(${TARGET} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:NDEBUG>")
+
+  # ISA baseline en x86-64.
+  #
+  # Flutter Linux compila AOT y el ejecutable puede quedar marcado como
+  # x86-64-v3 (AVX2) si el equipo que compila lo tiene, como el runner de
+  # GitHub Actions. Ese binario no arranca en CPUs anteriores a Haswell:
+  #   ./xtreme_studio: CPU ISA level is lower than required
+  #
+  # Se fija explicitamente x86-64-v1 en el objetivo, que va despues de
+  # cualquier -march heredado y por lo tanto gana. El tool de Flutter no
+  # permite pasar CFLAGS (lanza cmake con un entorno propio), asi que el
+  # lugar correcto es este archivo del proyecto.
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
+    target_compile_options(${TARGET} PRIVATE -march=x86-64 -mtune=generic)
+  endif()
 endfunction()
 
 # Flutter library and tool build rules.

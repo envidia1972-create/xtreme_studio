@@ -58,22 +58,12 @@ echo "== Resolviendo dependencias de Dart =="
 echo
 echo "== Compilando (release) =="
 
-# ISA baseline para los binarios Linux.
+# La ISA baseline (x86-64-v1) se fija en linux/CMakeLists.txt, no aqui.
 #
-# Flutter Linux usa AOT: si el equipo que compila tiene AVX2, el ejecutable
-# puede quedar marcado como x86-64-v3 y no arrancar en CPUs anteriores a
-# Haswell con "CPU ISA level is lower than required". Fijar la ISA en
-# x86-64-v1 produce un binario que corre en cualquier x86-64.
-#
-# El runner de GitHub Actions si tiene AVX2, asi que sin esto el asset Linux
-# publicado no sirve en equipos mas viejos. Se puede desactivar con
-# XTREME_LINUX_BASELINE_ISA=0 para una build local optimizada.
-if [[ "${XTREME_LINUX_BASELINE_ISA:-1}" == "1" ]]; then
-  export CFLAGS="${CFLAGS:-} -march=x86-64 -mtune=generic"
-  export CXXFLAGS="${CXXFLAGS:-} -march=x86-64 -mtune=generic"
-  echo "  ISA: x86-64 baseline (sin AVX2)"
-fi
-
+# El tool de Flutter lanza cmake con un entorno propio (solo CC y CXX), asi que
+# exportar CFLAGS/CXXFLAGS no llega al compilador: el flag tiene que estar en el
+# CMake del proyecto. Sin el, un runner con AVX2 produce un binario x86-64-v3
+# que no arranca en CPUs anteriores a Haswell.
 APP_VERSION="$(sed -n 's/^version:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' pubspec.yaml | head -n1)"
 APP_BUILD="$(sed -n 's/^version:[[:space:]]*[0-9][0-9.]*+\([0-9][0-9]*\).*/\1/p' pubspec.yaml | head -n1)"
 : "${APP_VERSION:=0.1.0}"
