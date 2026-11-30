@@ -92,3 +92,41 @@ README actualizado al bundle y volver a empaquetar antes de subir.
 - Si la tarea incluye web/manual, actualizar `site/index.html`,
   `site/manual.html` y el PDF **después** de que la release esté publicada.
 - Nunca tocar `~/.xtreme_studio` del usuario para “probar” una actualización.
+
+## Intentos de arreglar la ISA desde CI (no funcionaron)
+
+Probado en noviembre de 2026, usando `tool/check_linux_cpu_isa.sh` como juez.
+La nota del ejecutable que produce GitHub Actions siguió siendo siempre la
+misma:
+
+```text
+Properties: x86 ISA needed: x86-64-baseline, x86-64-v2, x86-64-v3
+```
+
+1. **`CFLAGS`/`CXXFLAGS` en `tool/build_linux.sh`**: no llegan al compilador.
+   El tool de Flutter lanza `cmake` con un entorno propio (solo `CC` y `CXX`),
+   así que exportar esas variables no tiene efecto.
+2. **`target_compile_options(-march=x86-64 -mtune=generic)` en
+   `linux/CMakeLists.txt`**: se aplica a nuestros `.cc`, pero la nota no cambió
+   ni un carácter. Por lo tanto el requisito no lo aportan `main.cc`,
+   `my_application.cc` ni el registrante de plugins. No se aisló cuál de los
+   demás insumos del enlace lo introduce (objetos de arranque del toolchain o
+   bibliotecas del sistema).
+
+Conclusión: **no se puede convertir el asset Linux de CI en baseline con flags
+del proyecto.** Por eso el asset Linux se compila en la laptop. Esto coincide
+con lo que se comprobó en la 0.1.7 y la 0.1.8 publicadas: sus notas son
+`baseline`.
+
+## Verificación del tar desde Windows (agente Windows)
+
+El agente Windows **no ejecuta** el tar; lo inspecciona:
+
+1. Descargar el asset del borrador (`gh release download`).
+2. Calcular SHA-256 y comparar con el tamaño informado.
+3. Extraer y leer la nota ELF del runner: la propiedad
+   `GNU_PROPERTY_X86_ISA_1_NEEDED` (`0xC0008002`) debe valer `0x1` (baseline).
+   Si no hay nota, es aceptable, pero **nunca** `0x4` (v3/AVX2) ni `0x8`.
+4. Comprobar que `bundle/lib/libapp.so` contenga la versión esperada.
+5. Verificar la estructura del bundle antes de publicar.
+
