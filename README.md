@@ -488,14 +488,13 @@ flutter build windows --release \
 
 El tag **debe coincidir** con `pubspec.yaml`; el workflow falla si no coinciden.
 
-### Ultima release: v0.1.7
+### Ultima release: v0.1.8
 
-- Pagina: <https://github.com/envidia1972-create/xtreme_studio/releases/tag/v0.1.7>
-- Windows: `XtremeStudioCast-0.1.7-windows-x64.zip`
-- Linux: `XtremeStudioCast-0.1.7-linux-x64.tar.gz`
+- Pagina: <https://github.com/envidia1972-create/xtreme_studio/releases/tag/v0.1.8>
+- Windows: `XtremeStudioCast-0.1.8-windows-x64.zip`
+- Linux: `XtremeStudioCast-0.1.8-linux-x64.tar.gz`
 - Los SHA-256 y tamanos exactos estan en `checksums.txt` de la release.
-- Barra de la app como **Xtreme Studio Cast**, automatizacion del soundboard y
-  seleccion automatica del FFmpeg fijo para AAC+.
+- Diagnostico de red mas claro y confirmacion de arranque del actualizador Linux.
 
 ### Primera instalacion: v0.1.1
 
