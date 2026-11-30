@@ -1,36 +1,38 @@
-# Checklist de release
+# Checklist de release — lado Linux
 
-## Antes del tag
+## Antes de empaquetar
 
 - [ ] `git status` limpio; no pisar cambios locales.
-- [ ] `version:` actualizado en `pubspec.yaml`.
-- [ ] Versión/eslogan/nombre en web, README y manual.
-- [ ] `tool/build_manual.sh` si cambió el manual.
+- [ ] `version:` confirmado en `pubspec.yaml`.
+- [ ] No hay cambios de Windows en curso que este agente deba tocar.
+- [ ] `tool/build_linux.sh` terminó sin errores.
 - [ ] `flutter analyze lib` sin errores.
-- [ ] `flutter test test/soundboard_toggle_test.dart test/donation_test.dart`.
+- [ ] `flutter test test/soundboard_toggle_test.dart test/donation_test.dart`
+      y los tests de automatización/AAC.
 - [ ] `dart run tool/verify_update.dart`.
 - [ ] `dart run tool/verify_linux_updater.dart`.
-- [ ] `tool/build_linux.sh` y **probar el binario local**.
-- [ ] Commit.
+- [ ] `dart run tool/verify_soundboard.dart`.
 
-## Publicar
+## Antes de subir
 
-- [ ] `git tag -a vX.Y.Z -m "..."`.
-- [ ] `git push origin master`.
-- [ ] `git push origin vX.Y.Z`.
-- [ ] Esperar `Release build`; verificar Windows y Linux.
-- [ ] **Probar el tar Linux en este equipo.** Si el CI exige CPU más nueva,
-      reemplazar el asset por el tar local y actualizar `checksums.txt`.
-- [ ] Descargar el asset real y verificar SHA-256.
-- [ ] Actualizar tamaños, hashes y enlaces estáticos en web/README.
-- [ ] Editar notas de release si el asset cambió.
-- [ ] Esperar Pages; verificar URL y manual PDF.
+- [ ] `version.json` del bundle dice la versión correcta.
+- [ ] `tool/check_linux_cpu_isa.sh` devuelve `x86-64-baseline`.
+- [ ] El binario abre y el `timeout` devuelve `124`.
+- [ ] El tar extraído abre y tiene `bundle/xtreme_studio` + `bundle/data`.
+- [ ] El README dentro del tar dice la versión actual.
+- [ ] SHA-256 y tamaño calculados.
 
-## Después
+## Subida
 
-- [ ] Abrir la app publicada.
-- [ ] Comprobar la versión en `Ajustes`.
-- [ ] Probar soundboard: iniciar y detener el mismo pad.
-- [ ] Confirmar que `~/.xtreme_studio` y `%APPDATA%\XtremeStudio` no se tocaron.
-- [ ] Si se reemplazó Linux, avisar que las instalaciones rotas necesitan
-      reemplazar el bundle una vez.
+- [ ] `gh release upload vX.Y.Z XtremeStudioCast-X.Y.Z-linux-x64.tar.gz --clobber`.
+- [ ] Confirmar que el asset aparece en el borrador.
+- [ ] Informar hash/tamaño al lead.
+- [ ] **No** crear tag.
+- [ ] **No** publicar la release.
+- [ ] **No** generar `checksums.txt` final sin el Windows definitivo.
+
+## Después, solo si corresponde
+
+- [ ] Actualizar `site/index.html`, `site/manual.html` y PDF.
+- [ ] Verificar Pages y el enlace de descarga Linux.
+- [ ] Confirmar que `~/.xtreme_studio` no se tocó.
