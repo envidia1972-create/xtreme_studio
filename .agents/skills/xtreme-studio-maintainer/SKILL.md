@@ -96,6 +96,54 @@ En Windows: `flutter analyze lib`, `flutter test ...` y
   usa pads seleccionados, intervalo global, orden secuencial/aleatorio y arranca
   al entrar al aire.
 
+## Archivos de texto y codificación
+
+Los documentos del repositorio —`README.md`, `site/*.html`, `site/manual.html`,
+`SKILL.md` y sus referencias— se guardan en **UTF-8 sin BOM** y con fines de
+línea LF.
+
+**Nunca** escribirlos con una redirección de shell ni con `Set-Content` de
+PowerShell 5.1:
+
+- `cmd > archivo` / `comando > archivo` en PowerShell 5.1 graba **UTF-16 LE con
+  BOM** (≈2 bytes por carácter). En Linux, `algo > archivo` normalmente está
+  bien, pero `iconv` o un editor mal configurado pueden dejar lo mismo.
+- `Set-Content -Encoding UTF8` en PowerShell 5.1 agrega **BOM**; el archivo
+  sigue siendo UTF-8 pero con los 3 bytes `EF BB BF` al inicio.
+
+**Síntomas** de un archivo corrupto:
+
+- `git diff --stat` muestra `Bin 107914 -> 52920` en lugar de líneas.
+- `git diff --numstat` muestra `-  -`.
+- GitHub muestra el contenido con caracteres extraños o no permite verlo.
+- `read` falla con "binary file".
+
+**Cómo detectarlo** antes de commitear:
+
+```bash
+file README.md                      # debe decir "UTF-8 Unicode text"
+head -c 3 README.md | xxd           # NO debe empezar con ff fe ni ef bb bf
+git diff --stat                     # NO debe decir "Bin"
+```
+
+**Cómo arreglarlo:**
+
+```bash
+# Linux
+iconv -f UTF-16 -t UTF-8 README.md > README.fixed && mv README.fixed README.md
+sed -i '1s/^\xEF\xBB\xBF//' README.md      # quitar BOM si quedo
+```
+
+```powershell
+# PowerShell: leer y reescribir sin BOM
+$t = [IO.File]::ReadAllText('README.md', [Text.Encoding]::Unicode)
+[IO.File]::WriteAllText('README.md', $t, (New-Object Text.UTF8Encoding($false)))
+```
+
+Regla práctica: para editar estos archivos, usar el editor o la herramienta de
+edición de texto, y **verificar con `git diff --stat`** que el cambio se vea
+como líneas antes de commitear.
+
 ## Flujo de una versión
 
 Los dos agentes acuerdan la versión en `pubspec.yaml`. Después van en paralelo
