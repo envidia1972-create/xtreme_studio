@@ -68,6 +68,13 @@ jobs:
       - name: Lanzamiento real del actualizador
         run: dart run tool/verify_updater_launch.dart
 
+      # Regresion: el motor vacia el socket cada pocos segundos y el audio llega
+      # de forma continua. Escribir durante un vaciado lanzaba
+      # "StreamSink is bound to a stream" y se daba la conexion por perdida,
+      # provocando reconexiones en bucle sin culpa de la red.
+      - name: Choque entre vaciado y escritura
+        run: dart run tool/verify_net_flush_collision.dart
+
       - name: Registro del actualizador
         if: always()
         uses: actions/upload-artifact@v4

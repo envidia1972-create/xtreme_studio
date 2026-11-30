@@ -140,6 +140,17 @@ class IcecastClient {
   /// estuvo el envio sin drenar cuando la conexion se da por perdida.
   DateTime? _lastFlushAt;
 
+  /// `true` mientras hay un vaciado en curso. Durante ese lapso el sink esta
+  /// ocupado y un `add` lanza StateError, asi que el audio se encola.
+  bool _flushing = false;
+
+  /// Audio que llego mientras se vaciaba, a la espera de enviarse.
+  final List<Uint8List> _pending = <Uint8List>[];
+  int _pendingBytes = 0;
+
+  /// Tope de la cola: unos segundos de audio a 320 kbps.
+  static const int _maxPendingBytes = 4 * 1024 * 1024;
+
   /// Usuario que se envia en el Basic auth.
   ///
   /// Icecast usa `source` por convencion; si el DJ deja el campo vacio no tiene
@@ -231,6 +242,9 @@ class IcecastClient {
         _connected = true;
         _bytesSent = 0;
         _socketClosed = false;
+        _flushing = false;
+        _pending.clear();
+        _pendingBytes = 0;
         return;
       }
 
@@ -260,9 +274,22 @@ class IcecastClient {
   /// El flujo debe llegar al servidor tal cual: insertar bloques de metadatos
   /// aqui (el viejo `icy-metaint`) hacia que Icecast los tratara como audio y
   /// produjera ruido. El titulo va por [setMetadata], en otra conexion.
+  ///
+  /// **Importante:** `Socket.flush()` marca el sink como ocupado mientras
+  /// corre, y cualquier `add` en ese lapso lanza
+  /// `Bad state: StreamSink is bound to a stream`. Como el vigilante vacia cada
+  /// pocos segundos y el audio llega de forma continua, ese choque es seguro:
+  /// no significa que el enlace fallo, asi que el bloque se encola y se envia
+  /// al terminar el vaciado. Tratarlo como caida provocaba reconexiones en
+  /// bucle sin que la red tuviera nada que ver.
   void send(Uint8List audio) {
     final socket = _socket;
     if (socket == null || !_connected || audio.isEmpty) return;
+
+    if (_flushing) {
+      _queue(audio);
+      return;
+    }
 
     // `Socket.add` puede lanzar de forma sincrona si el sistema ya detecto que
     // la conexion se corto (EPIPE). Sin este try/catch, esa excepcion sube por
@@ -271,7 +298,49 @@ class IcecastClient {
       socket.add(audio);
       _bytesSent += audio.length;
     } catch (e) {
+      if (_isFlushCollision(e)) {
+        _queue(audio);
+        return;
+      }
       _onSocketDown('el sistema rechazo el envio: $e');
+    }
+  }
+
+  /// `true` si el error es el choque con un vaciado en curso, no una caida.
+  static bool _isFlushCollision(Object error) =>
+      error is StateError && error.message.contains('bound to a stream');
+
+  /// Guarda un bloque para enviarlo cuando termine el vaciado.
+  ///
+  /// La cola tiene tope: si el vaciado se demora, se descarta lo mas viejo
+  /// antes que crecer sin limite en la memoria del DJ.
+  void _queue(Uint8List audio) {
+    _pending.add(audio);
+    _pendingBytes += audio.length;
+    while (_pendingBytes > _maxPendingBytes && _pending.length > 1) {
+      final removed = _pending.removeAt(0);
+      _pendingBytes -= removed.length;
+    }
+  }
+
+  void _drainPending() {
+    final socket = _socket;
+    if (socket == null || !_connected) {
+      _pending.clear();
+      _pendingBytes = 0;
+      return;
+    }
+    final chunks = List<Uint8List>.of(_pending);
+    _pending.clear();
+    _pendingBytes = 0;
+    for (final chunk in chunks) {
+      try {
+        socket.add(chunk);
+        _bytesSent += chunk.length;
+      } catch (_) {
+        _queue(chunk);
+        break;
+      }
     }
   }
 
@@ -287,19 +356,27 @@ class IcecastClient {
   /// servidor producen el mismo aviso en la interfaz, pero no son lo mismo.
   Future<void> flush({Duration timeout = const Duration(seconds: 5)}) async {
     final socket = _socket;
-    if (socket == null || !_connected) return;
+    if (socket == null || !_connected || _flushing) return;
+    _flushing = true;
+    String? failure;
     try {
       await socket.flush().timeout(timeout);
       _lastFlushAt = DateTime.now();
     } on TimeoutException {
-      _onSocketDown(
-        'el envio no dreno en ${timeout.inSeconds} s '
-        '(ultimo envio aceptado hace '
-        '${_lastFlushAt == null ? '?' : '${DateTime.now().difference(_lastFlushAt!).inSeconds} s'})',
-      );
+      failure =
+          'el envio no dreno en ${timeout.inSeconds} s '
+          '(ultimo envio aceptado hace '
+          '${_lastFlushAt == null ? '?' : '${DateTime.now().difference(_lastFlushAt!).inSeconds} s'})';
     } catch (e) {
-      _onSocketDown('fallo al vaciar el envio: $e');
+      failure = 'fallo al vaciar el envio: $e';
+    } finally {
+      _flushing = false;
     }
+    if (failure != null) {
+      _onSocketDown(failure);
+      return;
+    }
+    _drainPending();
   }
 
   /// Cambia el "suena ahora" en Icecast.
@@ -527,6 +604,9 @@ class IcecastClient {
     );
     if (!_connected) return;
     _connected = false;
+    _flushing = false;
+    _pending.clear();
+    _pendingBytes = 0;
     if (!_connectionLost.isClosed) _connectionLost.add(null);
   }
 

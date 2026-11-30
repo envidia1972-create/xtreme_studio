@@ -80,6 +80,13 @@ class ShoutcastClient {
   bool _metadataSupported = true;
   bool _socketClosed = false;
   int _bytesSent = 0;
+
+  /// `true` mientras hay un vaciado en curso. Durante ese lapso el sink esta
+  /// ocupado y un `add` lanza StateError, asi que el audio se encola.
+  bool _flushing = false;
+  final List<Uint8List> _pending = <Uint8List>[];
+  int _pendingBytes = 0;
+  static const int _maxPendingBytes = 4 * 1024 * 1024;
   StreamSubscription<List<int>>? _socketSub;
 
   /// Se dispara cuando el servidor corta la conexion a mitad de la emision.
@@ -253,16 +260,60 @@ class ShoutcastClient {
   }
 
   /// Envia audio. En v1 sin soporte de metadatos se ignora cualquier titulo.
+  ///
+  /// Igual que en Icecast: si hay un vaciado en curso el sink esta ocupado y un
+  /// `add` lanza `StreamSink is bound to a stream`. Eso no es una caida; el
+  /// bloque se encola y se envia al terminar.
   void send(Uint8List audio) {
     final socket = _socket;
-    if (socket == null || !_connected) return;
-    // Igual que en Icecast: un error de escritura sincrono no puede tumbar la
-    // app; se trata como conexion perdida para que el motor reconecte.
+    if (socket == null || !_connected || audio.isEmpty) return;
+
+    if (_flushing) {
+      _queue(audio);
+      return;
+    }
+
+    // Un error de escritura sincrono no puede tumbar la app; se trata como
+    // conexion perdida para que el motor reconecte.
     try {
       socket.add(audio);
       _bytesSent += audio.length;
     } catch (e) {
+      if (e is StateError && e.message.contains('bound to a stream')) {
+        _queue(audio);
+        return;
+      }
       _onSocketDown('el sistema rechazo el envio: $e');
+    }
+  }
+
+  void _queue(Uint8List audio) {
+    _pending.add(audio);
+    _pendingBytes += audio.length;
+    while (_pendingBytes > _maxPendingBytes && _pending.length > 1) {
+      final removed = _pending.removeAt(0);
+      _pendingBytes -= removed.length;
+    }
+  }
+
+  void _drainPending() {
+    final socket = _socket;
+    if (socket == null || !_connected) {
+      _pending.clear();
+      _pendingBytes = 0;
+      return;
+    }
+    final chunks = List<Uint8List>.of(_pending);
+    _pending.clear();
+    _pendingBytes = 0;
+    for (final chunk in chunks) {
+      try {
+        socket.add(chunk);
+        _bytesSent += chunk.length;
+      } catch (_) {
+        _queue(chunk);
+        break;
+      }
     }
   }
 
@@ -273,16 +324,23 @@ class ShoutcastClient {
   /// mientras el audio se acumula en memoria.
   Future<void> flush({Duration timeout = const Duration(seconds: 5)}) async {
     final socket = _socket;
-    if (socket == null || !_connected) return;
+    if (socket == null || !_connected || _flushing) return;
+    _flushing = true;
+    String? failure;
     try {
       await socket.flush().timeout(timeout);
     } on TimeoutException {
-      _onSocketDown(
-        'el envio no dreno en ${timeout.inSeconds} s',
-      );
+      failure = 'el envio no dreno en ${timeout.inSeconds} s';
     } catch (e) {
-      _onSocketDown('fallo al vaciar el envio: $e');
+      failure = 'fallo al vaciar el envio: $e';
+    } finally {
+      _flushing = false;
     }
+    if (failure != null) {
+      _onSocketDown(failure);
+      return;
+    }
+    _drainPending();
   }
 
   /// Cambia el titulo que suena.
@@ -478,6 +536,9 @@ class ShoutcastClient {
     );
     if (!_connected) return;
     _connected = false;
+    _flushing = false;
+    _pending.clear();
+    _pendingBytes = 0;
     if (!_connectionLost.isClosed) _connectionLost.add(null);
   }
 
