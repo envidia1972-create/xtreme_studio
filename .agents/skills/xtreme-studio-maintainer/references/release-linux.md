@@ -1,5 +1,21 @@
 # Release Linux: compatibilidad de CPU
 
+## Reparto de trabajo
+
+El agente que usa este skill corre en **Windows** y **no compila ni ejecuta
+Linux**. El asset Linux de cada release lo compila y lo sube **el usuario**
+desde su equipo Linux. Al agente le corresponde:
+
+1. crear el borrador de la release con el zip de Windows;
+2. pedir al usuario que suba `XtremeStudioCast-<version>-linux-x64.tar.gz` al
+   mismo borrador;
+3. **verificar ese tar sin ejecutarlo**: nota ELF (`baseline`, no v2/v3),
+   versión incrustada en `libapp.so`, SHA-256 y estructura del bundle;
+4. generar `checksums.txt` con los dos hashes y publicar.
+
+Nunca dar por buena una release Linux porque el usuario diga que compiló: hay
+que leer el archivo.
+
 ## Síntoma
 
 La app no abre después de actualizar. En la terminal:

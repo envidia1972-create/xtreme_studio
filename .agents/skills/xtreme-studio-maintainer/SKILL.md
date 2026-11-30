@@ -1,13 +1,32 @@
 ---
 name: xtreme-studio-maintainer
-description: Use when working on Xtreme Studio Cast (Flutter desktop radio app) or its website, docs, videos, builds and GitHub releases. Covers safe versioning, Windows/Linux packaging, updaters, Linux CPU compatibility, the fixed AAC+ FFmpeg folder, soundboard toggle behavior, donations, branding and GitHub Pages.
-whenToUse: Load before changing the app, site/, README, manual, videos, workflows, or before cutting an Xtreme Studio Cast release. Essential when a Linux release does not start or a GitHub Actions build must be republished.
+description: Use when working on Xtreme Studio Cast (Flutter desktop radio app) or its website, docs, videos, builds and GitHub releases. Covers safe versioning, Windows packaging and verification, updaters, Linux CPU compatibility (diagnosis and asset verification only; the Linux build is done by the user), the fixed AAC+ FFmpeg folder, soundboard toggle behavior, donations, branding and GitHub Pages.
+whenToUse: Load before changing the app, site/, README, manual, videos, workflows, or before cutting an Xtreme Studio Cast release. Essential when a Linux release does not start or a GitHub Actions build must be republished. This agent builds and verifies only Windows.
 ---
 
 # Xtreme Studio Cast — mantenimiento y releases
 
 Proyecto independiente de radio para Windows y Linux. Consola multi-emisora con
 Icecast2/Shoutcast, vúmetro, grabación, soundboard, actualizador y AAC+ opcional.
+
+## Alcance de este agente: solo Windows
+
+Este agente trabaja **únicamente sobre Windows**. La máquina donde corre es
+Windows: no tiene WSL ni Docker, y Flutter no compila Linux ni macOS desde ahí.
+
+- **Lo que sí hace:** compilar, verificar y empaquetar Windows
+  (`tool/build_windows.ps1`, `tool/verificar_compilacion.ps1`), tocar `lib/`,
+  `site/`, `README.md`, workflows y preparar releases.
+- **Lo que NO hace:** compilar, empaquetar, probar ni verificar el binario ni el
+  paquete Linux, ni nada de macOS.
+- **El asset Linux lo compila y lo sube el usuario desde su equipo Linux.** El
+  agente solo lo descarga, lo inspecciona (nota ELF, versión, SHA-256) y lo
+  integra en la release. Si no está subido, no se publica la release.
+- **Publicar una release** = Windows lo sube este agente; Linux lo sube el
+  usuario al mismo borrador; el agente genera `checksums.txt` y publica.
+
+No prometer builds Linux ni macOS, y no aceptar "ya lo compilé" como
+verificación: leer el archivo o pedir el SHA-256.
 
 ## Antes de tocar nada
 
@@ -52,37 +71,44 @@ flutter analyze lib
 - **Soundboard:** tocar un pad lo inicia; el segundo toque lo detiene. Teclas
   1–8/F1–F8 hacen lo mismo. Varios pads pueden sonar a la vez.
 
-## Flujo de una versión
+## Flujo de una versión (agente en Windows)
 
-1. Subir `version:` en `pubspec.yaml` (por ejemplo `0.1.7+1`).
+1. Subir `version:` en `pubspec.yaml` (por ejemplo `0.1.8+1`).
 2. Actualizar las versiones visibles de `site/manual.html`, el fallback de
    `site/index.html`, README y la release anterior.
 3. Si cambió el manual: `tool/build_manual.sh` (genera el PDF).
 4. Probar:
    ```bash
    dart run tool/verify_update.dart
-   dart run tool/verify_linux_updater.dart
    flutter test test/soundboard_toggle_test.dart test/donation_test.dart
    ```
-5. Compilar localmente Linux con `tool/build_linux.sh`; probar el binario.
-6. Commit, tag `vX.Y.Z`, push del tag. El workflow `Release build` compila
-   Windows y Linux. **Para Linux, reemplazar el asset del CI por el tar local**
-   si el CI exige una CPU más nueva (ver referencia).
-7. Actualizar checksums, tamaños, enlaces estáticos de la web y notas de release.
-8. Verificar Pages y la descarga real:
-   ```bash
-   curl -sS -o /dev/null -w '%{http_code}\n' https://envidia1972-create.github.io/xtreme_studio/
-   ```
-9. Si un asset se reemplaza, recalcular el `checksums.txt` de la release.
+5. **Windows**: `tool/build_windows.ps1` y después
+   `tool/verificar_compilacion.ps1`. Abrir la app antes de publicar.
+6. **Linux**: lo compila y lo sube el usuario desde su equipo Linux
+   (`tool/build_linux.sh` + `tool/check_linux_cpu_isa.sh`). El agente no lo
+   compila ni lo prueba.
+7. Crear el borrador de release con el zip de Windows y pedir al usuario que
+   suba el `.tar.gz` al mismo borrador (ver `references/release-linux.md`).
+8. Verificar el tar Linux que subió el usuario: nota ELF baseline, versión
+   incrustada, SHA-256 y estructura. Si no coincide, no publicar.
+9. Generar `checksums.txt` con los dos hashes y publicar la release (ahí se
+   crea el tag y corre CI; el job Linux fallará en la barrera de CPU, es
+   esperado y no bloquea porque la release ya está publicada a mano).
+10. Actualizar checksums, tamaños y enlaces estáticos de la web.
+11. Verificar Pages y la descarga real:
+    ```bash
+    curl -sS -o /dev/null -w '%{http_code}\n' https://envidia1972-create.github.io/xtreme_studio/
+    ```
 
 ## Verificación mínima
 
 - `flutter analyze lib` sin errores.
 - `flutter test test/soundboard_toggle_test.dart test/donation_test.dart`.
 - `dart run tool/verify_update.dart` (incluye actualizador Windows/Linux).
-- `dart run tool/verify_linux_updater.dart` en Linux.
+- `dart run tool/verify_updater_launch.dart`.
+- `tool/verificar_compilacion.ps1` (versión incrustada y `app.so` fresco).
 - Abrir la app localmente antes de publicar.
-- Probar el tar Linux extraído, no solo el bundle de build.
+- Del tar Linux: comprobar la nota ELF y la versión; el agente no lo ejecuta.
 - Comprobar que la web muestra la versión y el checksum nuevos.
 
 ## Referencias
