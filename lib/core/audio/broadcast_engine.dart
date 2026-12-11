@@ -74,28 +74,66 @@ class BroadcastSnapshot {
     required this.rmsDb,
     required this.secondsOnAir,
     this.peakHoldDb = -60,
+    this.peakDbLeft = -60,
+    this.peakDbRight = -60,
+    this.rmsDbLeft = -60,
+    this.rmsDbRight = -60,
+    this.peakHoldDbLeft = -60,
+    this.peakHoldDbRight = -60,
     required this.bytesSent,
     required this.reconnectAttempt,
     this.currentTrack = '',
     this.lastError,
     this.recordingPath,
+    this.soloRecording = false,
   });
 
   final BroadcastState state;
+
+  /// Pico general (el mayor de los dos canales), por compatibilidad.
   final double peakDb;
+
+  /// RMS general (el mayor de los dos canales), por compatibilidad.
   final double rmsDb;
 
-  /// Pico retenido para la lectura numerica (estable, sin parpadeo).
+  /// Pico retenido general.
   final double peakHoldDb;
+
+  /// Pico actual del canal izquierdo (-60 a 0 dBFS).
+  final double peakDbLeft;
+
+  /// Pico actual del canal derecho. En una captura mono repite el izquierdo.
+  final double peakDbRight;
+
+  /// RMS del canal izquierdo.
+  final double rmsDbLeft;
+
+  /// RMS del canal derecho. En mono repite el izquierdo.
+  final double rmsDbRight;
+
+  /// Pico retenido del canal izquierdo.
+  final double peakHoldDbLeft;
+
+  /// Pico retenido del canal derecho. En mono repite el izquierdo.
+  final double peakHoldDbRight;
 
   final int secondsOnAir;
   final int bytesSent;
   final int reconnectAttempt;
   final String currentTrack;
   final String? lastError;
+
+  /// Ruta del archivo que se esta grabando (vacio/null si no hay grabacion).
   final String? recordingPath;
 
+  /// `true` mientras se graba **sin** estar al aire ("Solo grabar").
+  final bool soloRecording;
+
   bool get isLive => state == BroadcastState.live;
+
+  /// `true` si hay un archivo de grabacion abierto.
+  bool get isRecording =>
+      recordingPath != null && recordingPath!.isNotEmpty;
 
   /// Bitrate real medido, en kbps. Sirve para detectar que el encoder no
   /// arranco bien aunque la conexion este "viva".
@@ -109,24 +147,38 @@ class BroadcastSnapshot {
     double? peakDb,
     double? rmsDb,
     double? peakHoldDb,
+    double? peakDbLeft,
+    double? peakDbRight,
+    double? rmsDbLeft,
+    double? rmsDbRight,
+    double? peakHoldDbLeft,
+    double? peakHoldDbRight,
     int? secondsOnAir,
     int? bytesSent,
     int? reconnectAttempt,
     String? currentTrack,
     String? lastError,
     String? recordingPath,
+    bool? soloRecording,
     bool clearError = false,
   }) => BroadcastSnapshot(
     state: state ?? this.state,
     peakDb: peakDb ?? this.peakDb,
     rmsDb: rmsDb ?? this.rmsDb,
     peakHoldDb: peakHoldDb ?? this.peakHoldDb,
+    peakDbLeft: peakDbLeft ?? this.peakDbLeft,
+    peakDbRight: peakDbRight ?? this.peakDbRight,
+    rmsDbLeft: rmsDbLeft ?? this.rmsDbLeft,
+    rmsDbRight: rmsDbRight ?? this.rmsDbRight,
+    peakHoldDbLeft: peakHoldDbLeft ?? this.peakHoldDbLeft,
+    peakHoldDbRight: peakHoldDbRight ?? this.peakHoldDbRight,
     secondsOnAir: secondsOnAir ?? this.secondsOnAir,
     bytesSent: bytesSent ?? this.bytesSent,
     reconnectAttempt: reconnectAttempt ?? this.reconnectAttempt,
     currentTrack: currentTrack ?? this.currentTrack,
     lastError: clearError ? null : (lastError ?? this.lastError),
     recordingPath: recordingPath ?? this.recordingPath,
+    soloRecording: soloRecording ?? this.soloRecording,
   );
 }
 
@@ -156,6 +208,8 @@ class BroadcastEngine {
     this.recordLocally,
     this.recordDirectory,
     this.captureBackend,
+    this.deviceBackend,
+    this.recordingFfmpegPath,
     this.soundboard,
     bool keepScreenAwake = true,
     Map<String, String>? environment,
@@ -176,7 +230,22 @@ class BroadcastEngine {
   /// dispositivos y el comando que se muestra en Ajustes coincidan con lo que
   /// realmente se va a ejecutar.
   CaptureBackend? captureBackend;
+
+  /// Capturador del **dispositivo seleccionado**.
+  ///
+  /// Linux lista a la vez fuentes de PulseAudio/PipeWire y PCM de ALSA: el
+  /// capturador global ([captureBackend]) no alcanza. Si este valor existe, el
+  /// motor lo usa para abrir la entrada; solo cae al global cuando es `null`
+  /// (por ejemplo, un dispositivo sin backend asociado).
+  CaptureBackend? deviceBackend;
   CaptureBackend? _effectiveBackend;
+
+  /// FFmpeg con el que se codifica la **grabacion**.
+  ///
+  /// La calidad de grabacion es por emisora y puede diferir de la del stream:
+  /// una emisora AAC+ puede grabar MP3 con el FFmpeg normal, o al reves. Vacio
+  /// o `null` = se usa [ffmpegPath].
+  String? recordingFfmpegPath;
 
   /// Mezclador de jingles. Es el mismo objeto que usa la pantalla Soundboard:
   /// asi el vumetro, el stream y la grabacion ven exactamente la misma mezcla.
@@ -240,6 +309,13 @@ class BroadcastEngine {
   /// `true` mientras haya un codificador produciendo audio para el servidor.
   bool get isEncoding => _encoder?.isRunning ?? false;
 
+  /// `true` mientras se graba sin emitir ("Solo grabar").
+  bool get isSoloRecording => _soloRecording;
+
+  /// `true` si hay un codificador de grabacion propio en ejecucion.
+  bool get isRecordingEncoderRunning =>
+      _recordingEncoder?.isRunning ?? false;
+
   /// Codigo de salida de la captura, cuando ya termino.
   int? get captureExitCode =>
       _capture?.exitCodeIfFinished ?? _lastCaptureExitCode;
@@ -247,11 +323,18 @@ class BroadcastEngine {
   /// Codigo de salida del codificador, cuando ya termino.
   int? get encoderExitCode => _encoder?.exitCodeIfFinished;
 
+  /// Codigo de salida del codificador de grabacion, cuando ya termino.
+  int? get recordingEncoderExitCode =>
+      _recordingEncoder?.exitCodeIfFinished;
+
   /// PID de cada proceso, para diagnostico y pruebas.
   int? get capturePid => _capture?.pid;
   int? get encoderPid => _encoder?.pid;
+  int? get recordingEncoderPid => _recordingEncoder?.pid;
 
-  final LevelMeter _meter = LevelMeter();
+  /// Medidor de entrada. Se crea con los canales del perfil: en mono copia el
+  /// nivel a L y a R; en estereo mide cada canal por separado.
+  late final LevelMeter _meter = LevelMeter(channels: profile.audio.channels);
   final GainStage _gainStage = GainStage();
 
   BroadcastState _state = BroadcastState.idle;
@@ -270,6 +353,23 @@ class BroadcastEngine {
   Timer? _ticker;
   Timer? _reconnectTimer;
   IOSink? _recordingSink;
+
+  /// Codificador propio de la grabacion (distinto del de stream).
+  ///
+  /// Se usa cuando la calidad de grabacion de la emisora difiere de la del
+  /// stream, y siempre en "Solo grabar". Si muere, el stream sigue al aire.
+  FfmpegProcess? _recordingEncoder;
+  StreamSubscription<Uint8List>? _recordingAudioSub;
+  StreamSubscription<Uint8List>? _recordingErrSub;
+  StreamSubscription<int>? _recordingExitSub;
+  final List<String> _recordingErrors = [];
+
+  /// `true` mientras se esta grabando sin emitir.
+  bool _soloRecording = false;
+
+  /// `true` cuando el archivo se llena con la salida del codificador de stream
+  /// (calidad de grabacion igual a la del stream).
+  bool _recordStreamOutput = false;
 
   bool _stopping = false;
   int _reconnectAttempt = 0;
@@ -320,12 +420,19 @@ class BroadcastEngine {
       peakDb: _meter.peakDb,
       rmsDb: _meter.rmsDb,
       peakHoldDb: _meter.peakHoldDb,
+      peakDbLeft: _meter.peakDbLeft,
+      peakDbRight: _meter.peakDbRight,
+      rmsDbLeft: _meter.rmsDbLeft,
+      rmsDbRight: _meter.rmsDbRight,
+      peakHoldDbLeft: _meter.peakHoldDbLeft,
+      peakHoldDbRight: _meter.peakHoldDbRight,
       secondsOnAir: _secondsOnAir,
       bytesSent: _bytesSent,
       reconnectAttempt: _reconnectAttempt,
       currentTrack: _snapshot.currentTrack,
       lastError: _lastError,
       recordingPath: _snapshot.recordingPath,
+      soloRecording: _soloRecording,
     );
     if (!_snapshotController.isClosed) _snapshotController.add(_snapshot);
   }
@@ -334,6 +441,17 @@ class BroadcastEngine {
     _state = state;
     _lastError = error;
     _emit();
+  }
+
+  /// Resuelve que capturador abrira la entrada.
+  ///
+  /// Orden: el backend del dispositivo elegido (Linux puede mezclar Pulse y
+  /// ALSA), despues el global de la app y, por ultimo, la deteccion real de la
+  /// build de FFmpeg y del servidor de audio.
+  Future<CaptureBackend> _resolveCaptureBackend() async {
+    final explicit = deviceBackend ?? captureBackend;
+    if (explicit != null) return explicit;
+    return FfmpegLocator(ffmpegPath).resolveBackend();
   }
 
   /// Arranca solo la captura, sin conectarse a ningun servidor.
@@ -346,8 +464,7 @@ class BroadcastEngine {
     if (ffmpegPath.isEmpty || !File(ffmpegPath).existsSync()) return false;
     _stopping = false;
     _lastCaptureExitCode = null;
-    _effectiveBackend =
-        captureBackend ?? await FfmpegLocator(ffmpegPath).resolveBackend();
+    _effectiveBackend = await _resolveCaptureBackend();
     final started = await _startCapture();
     if (started &&
         _state != BroadcastState.live &&
@@ -364,6 +481,18 @@ class BroadcastEngine {
   /// ya tiene una fuente activa, el servidor responde 403/409 y aqui se avisa
   /// en lugar de dejar al DJ creyendo que esta al aire.
   Future<bool> goLive({bool force = false}) async {
+    if (_soloRecording) {
+      // "Solo grabar" y "al aire" son excluyentes: si se permitiera, el mismo
+      // PCM iria a dos codificadores y el archivo quedaria partido sin aviso.
+      // La interfaz deshabilita el boton, pero el motor tambien lo rechaza.
+      const message =
+          'Estas grabando sin emitir. Detene la grabacion antes de salir al '
+          'aire.';
+      _log('warn', message);
+      _lastError = message;
+      _emit();
+      return false;
+    }
     if (_state == BroadcastState.live || _state == BroadcastState.starting) {
       return true;
     }
@@ -383,7 +512,7 @@ class BroadcastEngine {
           'destino=${profile.host}:${profile.effectivePort} '
           'dispositivo="${deviceName.isEmpty ? "(por defecto)" : deviceName}" '
           'ffmpeg="$ffmpegPath" '
-          'capturador=${captureBackend?.ffmpegName ?? "auto"}',
+          'capturador=${(deviceBackend ?? captureBackend)?.ffmpegName ?? "auto"}',
     );
 
     if (ffmpegPath.isEmpty || !File(ffmpegPath).existsSync()) {
@@ -399,8 +528,7 @@ class BroadcastEngine {
     // Se decide el capturador ANTES de conectar: si FFmpeg no trae ni pulse ni
     // alsa, conviene saberlo ya, con un mensaje claro, y no despues de haber
     // ocupado el mount de la radio.
-    _effectiveBackend =
-        captureBackend ?? await FfmpegLocator(ffmpegPath).resolveBackend();
+    _effectiveBackend = await _resolveCaptureBackend();
     DiagnosticLog.instance?.write(
       'audio',
       'capturador elegido: ${_effectiveBackend!.label}',
@@ -566,7 +694,7 @@ class BroadcastEngine {
       deviceName: deviceName,
       sampleRate: profile.audio.sampleRate,
       channels: profile.audio.channels,
-      backend: _effectiveBackend ?? captureBackend,
+      backend: _effectiveBackend ?? deviceBackend ?? captureBackend,
     );
 
     FfmpegProcess capture;
@@ -667,6 +795,17 @@ class BroadcastEngine {
       }
     }
 
+    // El codificador de grabacion recibe **el mismo PCM mezclado** que el del
+    // stream. Si falla, se cierra el archivo y el stream sigue intacto.
+    final recording = _recordingEncoder;
+    if (recording != null) {
+      try {
+        recording.stdin.add(mixed);
+      } catch (e) {
+        _log('warn', 'No se pudo entregar audio a la grabacion: $e');
+      }
+    }
+
     final now = DateTime.now();
     final last = _lastMeterEmit;
     if (last == null ||
@@ -728,7 +867,10 @@ class BroadcastEngine {
       try {
         _broadcaster?.send(chunk);
         _bytesSent += chunk.length;
-        _recordingSink?.add(chunk);
+        // Solo se copia al archivo cuando la calidad de grabacion coincide con
+        // la del stream. Si es distinta, el archivo lo llena el codificador de
+        // grabacion propio (ver `_onPcm`).
+        if (_recordStreamOutput) _recordingSink?.add(chunk);
       } catch (e) {
         _log('warn', 'Error enviando audio: $e');
       }
@@ -748,8 +890,202 @@ class BroadcastEngine {
       await _handleEncoderFailure(code);
     });
 
-    _startRecording();
+    await _startLiveRecording();
     return true;
+  }
+
+  /// `true` si la grabacion puede reutilizar la salida del codificador de
+  /// stream (mismo codec y mismo bitrate).
+  bool get _recordingMatchesStream =>
+      profile.audio.effectiveRecordingCodec == profile.audio.codec &&
+      profile.audio.effectiveRecordingBitrateKbps ==
+          profile.audio.bitrateKbps;
+
+  /// Arranca la copia local mientras se esta al aire.
+  ///
+  /// Si la calidad de grabacion es la del stream, se escribe directamente su
+  /// salida (lo mas eficiente y exactamente lo que oyen los oyentes). Si la
+  /// emisora eligio otra calidad, se lanza un codificador de grabacion aparte
+  /// alimentado con el mismo PCM mezclado.
+  Future<void> _startLiveRecording() async {
+    if (!_shouldRecord) return;
+    // Si ya hay una grabacion abierta (por ejemplo tras reiniciar la captura
+    // para cambiar la ganancia) se sigue escribiendo en el mismo archivo: un
+    // ajuste de volumen no debe partir la grabacion en trozos.
+    if (_recordingSink != null) {
+      _recordStreamOutput = _recordingMatchesStream;
+      return;
+    }
+
+    if (_recordingMatchesStream) {
+      _recordStreamOutput = true;
+      _openRecordingSink();
+      return;
+    }
+
+    _log(
+      'info',
+      'La grabacion usa ${profile.audio.effectiveRecordingCodec.label} '
+      '${profile.audio.effectiveRecordingBitrateKbps} kbps (distinta del '
+      'stream): se abre un codificador de grabacion aparte.',
+    );
+    if (!_openRecordingSink()) return;
+    if (!await _startRecordingEncoder()) {
+      // El stream no se toca: se avisa y se sigue emitiendo sin copia local.
+      _log(
+        'warn',
+        'No se pudo iniciar la grabacion local: la emision continua sin '
+        'copia en disco.',
+      );
+      await _closeRecording();
+    }
+  }
+
+  /// Abre el archivo de grabacion con el codec **de grabacion** de la emisora.
+  bool _openRecordingSink() {
+    if (_recordingSink != null) return true;
+    final dirPath = recordDirectory ?? profile.recordDirectory;
+    if (dirPath.trim().isEmpty) {
+      _log(
+        'warn',
+        'No hay carpeta de grabaciones configurada: no se puede grabar.',
+      );
+      return false;
+    }
+    try {
+      final dir = Directory(dirPath);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final now = DateTime.now();
+      final extension = profile.audio.effectiveRecordingCodec.fileExtension;
+      final name =
+          'xtreme_${now.year}${_two(now.month)}${_two(now.day)}_'
+          '${_two(now.hour)}${_two(now.minute)}${_two(now.second)}.'
+          '$extension';
+      final file = File('${dir.path}${Platform.pathSeparator}$name');
+      _recordingSink = file.openWrite();
+      _snapshot = _snapshot.copyWith(recordingPath: file.path);
+      _log('info', 'Grabando en ${file.path}');
+      return true;
+    } catch (e) {
+      _log('warn', 'No se pudo iniciar la grabacion local: $e');
+      return false;
+    }
+  }
+
+  /// FFmpeg que codifica la grabacion.
+  String get _recordingExecutable {
+    final configured = recordingFfmpegPath?.trim() ?? '';
+    return configured.isEmpty ? ffmpegPath : configured;
+  }
+
+  /// Lanza el codificador propio de la grabacion.
+  ///
+  /// Devuelve `false` (sin lanzar excepciones al llamador) si el binario no
+  /// esta o no puede arrancar. El llamador decide si eso corta la grabacion;
+  /// **nunca** corta el stream.
+  Future<bool> _startRecordingEncoder() async {
+    if (_recordingEncoder?.isRunning == true) return true;
+
+    final executable = _recordingExecutable;
+    if (executable.isEmpty || !File(executable).existsSync()) {
+      _log(
+        'warn',
+        'No se encontro el FFmpeg de la grabacion: no se graba en disco.',
+      );
+      return false;
+    }
+
+    final codec = profile.audio.effectiveRecordingCodec;
+    final args = EncoderArgs(
+      bitrateKbps: profile.audio.effectiveRecordingBitrateKbps,
+      sampleRate: profile.audio.sampleRate,
+      channels: profile.audio.channels,
+      codec: codec,
+    );
+
+    FfmpegProcess encoder;
+    try {
+      encoder = await FfmpegProcess.start(
+        ffmpegPath: executable,
+        args: args.build(executable),
+        // El doble de pruebas de FFmpeg deduce el papel `encoder` por esta
+        // variable; el proceso es un codificador aunque su salida vaya a disco.
+        role: 'encoder',
+        environment: environment,
+      );
+    } on ProcessException catch (e) {
+      _log('warn', 'No se pudo iniciar el codificador de grabacion: ${e.message}');
+      DiagnosticLog.instance?.write(
+        'ffmpeg',
+        'no se pudo iniciar el codificador de grabacion: ${e.message} '
+            '(ruta: $executable)',
+      );
+      return false;
+    }
+
+    _recordingEncoder = encoder;
+    _recordingErrors.clear();
+    unawaited(encoder.stdin.done.catchError((Object _) {}));
+
+    DiagnosticLog.instance?.write(
+      'ffmpeg',
+      'codificador de grabacion iniciado, pid=${encoder.pid}',
+    );
+    DiagnosticLog.instance?.write(
+      'ffmpeg',
+      'comando grabacion: ${args.preview()}',
+    );
+
+    _recordingAudioSub = encoder.stdout.listen(
+      (chunk) {
+        try {
+          _recordingSink?.add(chunk);
+        } catch (e) {
+          _log('warn', 'No se pudo escribir la grabacion: $e');
+        }
+      },
+      onError: (Object e) => _log('warn', 'Error leyendo la grabacion: $e'),
+    );
+
+    _recordingErrSub = encoder.stderr.listen(
+      (data) => _recordFfmpegMessage(
+        data,
+        target: _recordingErrors,
+        source: 'grabacion',
+      ),
+      onError: (_) {},
+    );
+
+    _recordingExitSub = encoder.exitCode.asStream().listen((code) {
+      if (_stopping || code == 0) return;
+      // Fuera del manejador: detener el proceso cancela esta suscripcion.
+      unawaited(
+        Future.microtask(() => _handleRecordingEncoderFailure(code)),
+      );
+    });
+
+    return true;
+  }
+
+  /// El codificador de grabacion murio: se cierra el archivo y **no** se toca
+  /// el stream.
+  Future<void> _handleRecordingEncoderFailure(int code) async {
+    if (_stopping) return;
+    final recorded = _recordingErrors.join('\n');
+    final hint = recorded.trim().isEmpty
+        ? 'El codificador de grabacion se detuvo (codigo $code).'
+        : explainFfmpegError(recorded);
+    _log(
+      'warn',
+      'La grabacion se detuvo (codigo $code). $hint La emision sigue al aire.',
+    );
+    DiagnosticLog.instance?.write(
+      'ffmpeg',
+      'el codificador de grabacion termino con codigo $code. Mensajes: '
+          '${recorded.isEmpty ? "(ninguno)" : recorded.replaceAll("\n", " | ")}',
+    );
+    await _stopRecording();
+    _emit();
   }
 
   /// Reabre la captura sin cortar la emision.
@@ -929,31 +1265,39 @@ class BroadcastEngine {
     await _screenGuard.stop();
   }
 
-  void _startRecording() {
-    if (!_shouldRecord) return;
-    // Si ya hay una grabacion abierta (por ejemplo tras reiniciar la captura
-    // para cambiar la ganancia) se sigue escribiendo en el mismo archivo: un
-    // ajuste de volumen no debe partir la grabacion en trozos.
-    if (_recordingSink != null) return;
-    final dirPath = recordDirectory ?? profile.recordDirectory;
-    try {
-      final dir = Directory(dirPath);
-      if (!dir.existsSync()) dir.create(recursive: true);
-      final now = DateTime.now();
-      final name =
-          'xtreme_${now.year}${_two(now.month)}${_two(now.day)}_'
-          '${_two(now.hour)}${_two(now.minute)}${_two(now.second)}.'
-          '${profile.audio.codec.fileExtension}';
-      final file = File('${dir.path}${Platform.pathSeparator}$name');
-      _recordingSink = file.openWrite();
-      _snapshot = _snapshot.copyWith(recordingPath: file.path);
-      _log('info', 'Grabando en ${file.path}');
-    } catch (e) {
-      _log('warn', 'No se pudo iniciar la grabacion local: $e');
-    }
+  /// Detiene el codificador propio de grabacion (si esta corriendo).
+  Future<void> _stopRecordingEncoder() async {
+    await _recordingAudioSub?.cancel();
+    await _recordingErrSub?.cancel();
+    await _recordingExitSub?.cancel();
+    _recordingAudioSub = null;
+    _recordingErrSub = null;
+    _recordingExitSub = null;
+
+    final encoder = _recordingEncoder;
+    _recordingEncoder = null;
+    if (encoder == null) return;
+    await encoder.stop();
+    DiagnosticLog.instance?.write(
+      'ffmpeg',
+      'codificador de grabacion detenido'
+          '${encoder.lastStopDetail == null ? "" : ": ${encoder.lastStopDetail}"}',
+    );
+  }
+
+  /// Cierra todo lo de grabacion (codificador propio y archivo).
+  Future<void> _stopRecording() async {
+    _recordStreamOutput = false;
+    _soloRecording = false;
+    await _stopRecordingEncoder();
+    await _closeRecording();
   }
 
   /// Cierra el archivo de grabacion (si habia uno).
+  ///
+  /// Se hace `flush` antes de cerrar para que el archivo quede completo aunque
+  /// la app se cierre justo despues. Un fallo al cerrar no puede impedir salir
+  /// del aire.
   Future<void> _closeRecording() async {
     final sink = _recordingSink;
     _recordingSink = null;
@@ -965,6 +1309,92 @@ class BroadcastEngine {
     } catch (_) {
       // Un fallo al cerrar no debe impedir salir del aire.
     }
+  }
+
+  /// Graba **sin** conectarse al servidor.
+  ///
+  /// Usa la misma captura y el mismo mezclador del soundboard que la emision:
+  /// lo que se graba es exactamente lo que se oiria al aire. No toca el socket
+  /// ni el codificador de stream, y se niega si ya se esta emitiendo.
+  Future<bool> startSoloRecording() async {
+    if (_soloRecording) return true;
+    if (_state == BroadcastState.live ||
+        _state == BroadcastState.starting ||
+        _state == BroadcastState.reconnecting) {
+      _log('warn', 'No se puede grabar sin emitir mientras estas al aire.');
+      return false;
+    }
+
+    final dirPath = recordDirectory ?? profile.recordDirectory;
+    if (dirPath.trim().isEmpty) {
+      const message =
+          'Configura una carpeta de grabaciones en Ajustes antes de grabar sin '
+          'emitir.';
+      _lastError = message;
+      _log('error', message);
+      _emit();
+      return false;
+    }
+    if (ffmpegPath.isEmpty || !File(ffmpegPath).existsSync()) {
+      const message =
+          'No se encontro FFmpeg. Indica la ruta del ejecutable en Ajustes.';
+      _lastError = message;
+      _log('error', message);
+      _emit();
+      return false;
+    }
+
+    _stopping = false;
+    _lastCaptureExitCode = null;
+    _effectiveBackend = await _resolveCaptureBackend();
+
+    if (!await _ensureCapture()) return false;
+
+    // La captura ya esta viva: cualquier error anterior dejo de aplicar.
+    _state = BroadcastState.idle;
+    _lastError = null;
+
+    // El archivo se abre antes de lanzar el codificador: si la carpeta no se
+    // puede crear, no queda un proceso vivo escribiendo a la nada.
+    if (!_openRecordingSink()) {
+      _lastError = 'No se pudo crear el archivo de grabacion.';
+      _emit();
+      return false;
+    }
+
+    final started = await _startRecordingEncoder();
+    if (!started) {
+      _lastError =
+          'No se pudo iniciar el codificador de grabacion. Revisa que el '
+          'FFmpeg elegido pueda codificar '
+          '${profile.audio.effectiveRecordingCodec.label}.';
+      _log('error', _lastError!);
+      await _closeRecording();
+      _emit();
+      return false;
+    }
+
+    _soloRecording = true;
+    _emit();
+    _log(
+      'ok',
+      'Grabando sin emitir: ${profile.audio.effectiveRecordingCodec.label} '
+      '${profile.audio.effectiveRecordingBitrateKbps} kbps. No hay conexion '
+      'con el servidor.',
+    );
+    return true;
+  }
+
+  /// Detiene la grabacion sin emitir y deja el preview normal.
+  ///
+  /// Cierra el archivo y el codificador de grabacion. La captura sigue viva
+  /// para que el vumetro no se apague, igual que al salir del aire.
+  Future<void> stopSoloRecording() async {
+    if (!_soloRecording) return;
+    await _stopRecording();
+    _state = BroadcastState.idle;
+    _emit();
+    _log('info', 'Grabacion sin emitir detenida');
   }
 
   static String _two(int v) => v.toString().padLeft(2, '0');
@@ -1119,7 +1549,7 @@ class BroadcastEngine {
     }
   }
 
-  /// Detiene el codificador y cierra la grabacion local.
+  /// Detiene el codificador de stream y todo lo de grabacion.
   ///
   /// La captura no se toca: sigue alimentando el vumetro fuera del aire.
   Future<void> _stopEncoder() async {
@@ -1140,7 +1570,7 @@ class BroadcastEngine {
             '${encoder.lastStopDetail == null ? "" : ": ${encoder.lastStopDetail}"}',
       );
     }
-    await _closeRecording();
+    await _stopRecording();
   }
 
   /// Detiene la captura de entrada.
@@ -1275,6 +1705,15 @@ class BroadcastEngine {
   /// DJ atrapado con una emision que sigue sonando y un boton que no responde.
   Future<void> goOffAir({bool releaseMount = true}) async {
     soundboard?.stopAll();
+
+    // "Solo grabar" no tiene socket ni codificador de stream: se cierra la
+    // grabacion y se deja el preview, en vez de salir sin hacer nada.
+    if (_soloRecording) {
+      await _stopRecording();
+      _state = BroadcastState.idle;
+      _emit();
+    }
+
     if (_state == BroadcastState.idle && _encoder == null) return;
     _stopping = true;
 

@@ -341,11 +341,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                         'Windows (incluye microfonos y capturas '
                                         'del sistema como Stereo Mix o CABLE '
                                         'Output):'
-                                  : 'Estos son los dispositivos que reporta '
-                                        'Linux (${widget.captureBackend?.label ?? 'audio'}). '
-                                        'Incluye microfonos y monitores del '
-                                        'sistema; el monitor captura lo que suena '
-                                        'en el equipo:',
+                                  : 'Estos son todos los dispositivos que '
+                                        'reporta Linux: fuentes de '
+                                        'PulseAudio/PipeWire (incluidos los '
+                                        'monitores) y PCM de ALSA. El monitor '
+                                        'captura lo que suena en el equipo:',
                               style: const TextStyle(
                                 color: AppColors.textSecondary,
                                 fontSize: 12.5,
@@ -363,11 +363,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 12),
                 RadioGroup<String>(
-                  groupValue: _selectedDeviceId(),
+                  groupValue: _selectedDeviceKey(),
                   onChanged: (value) {
                     if (value == null) return;
                     for (final d in widget.devices) {
-                      if (d.id == value) {
+                      if (d.selectionKey == value) {
                         _selectDevice(d);
                         break;
                       }
@@ -380,12 +380,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         RadioListTile<String>(
                           contentPadding: EdgeInsets.zero,
                           dense: true,
-                          value: d.id,
+                          value: d.selectionKey,
                           activeColor: AppColors.accent,
                           title: Text(
                             d.name,
                             style: const TextStyle(fontSize: 13),
                           ),
+                          // El backend viaja con el dispositivo: mostrarlo
+                          // evita elegir una linea de ALSA creyendo que es de
+                          // Pulse (o al reves) y explica el comando de abajo.
+                          subtitle: d.backend == null
+                              ? null
+                              : Text(
+                                  d.backend!.label,
+                                  style: const TextStyle(
+                                    color: AppColors.textMuted,
+                                    fontSize: 11,
+                                  ),
+                                ),
                         ),
                     ],
                   ),
@@ -393,8 +405,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 if (widget.devices.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   _CommandPreview(
-                    deviceName: _selectedDeviceId(),
-                    backend: widget.captureBackend,
+                    deviceName: _selectedDevice()?.id ?? '',
+                    backend:
+                        _selectedDevice()?.backend ?? widget.captureBackend,
                   ),
                 ],
               ],
@@ -406,10 +419,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _card(
             title: 'Grabacion local',
             subtitle:
-                'Guarda una copia de tu emision en tu equipo. Se graba '
-                'exactamente el mismo audio que reciben los oyentes, con el '
-                'codec y el bitrate que elegiste en la emisora '
-                '(Emisoras > Calidad de audio).',
+                'Elige la carpeta donde se guardan las grabaciones. La calidad '
+                '(codec y bitrate) se configura por emisora, en '
+                'Emisoras > Calidad de grabacion. Se usa tanto para la copia '
+                'local cuando estas al aire como para "Grabar sin emitir" en '
+                'la pantalla de emision.',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -418,8 +432,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: settings.recordLocally,
                   activeThumbColor: AppColors.accent,
                   title: const Text(
-                    'Grabar mis emisiones',
+                    'Grabar una copia cada vez que estoy al aire',
                     style: TextStyle(fontSize: 13.5),
+                  ),
+                  subtitle: const Text(
+                    'La grabacion manual "Grabar sin emitir" usa esta misma '
+                    'carpeta aunque este interruptor este apagado.',
+                    style: TextStyle(fontSize: 11.5),
                   ),
                   onChanged: (v) async {
                     settings.recordLocally = v;
@@ -427,54 +446,64 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     if (mounted) setState(() {});
                   },
                 ),
-                if (settings.recordLocally) ...[
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: _recordDirController,
-                    decoration: InputDecoration(
-                      labelText: 'Carpeta de grabaciones',
-                      hintText: Platform.isWindows
-                          ? r'C:\Users\TuUsuario\Music\XtremeStudio'
-                          : '${Platform.environment['HOME'] ?? '~'}/Música/XtremeStudio',
-                    ),
-                    onSubmitted: (v) async {
-                      settings.recordDirectory = v.trim();
-                      await widget.onChanged(settings);
-                    },
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _recordDirController,
+                  decoration: InputDecoration(
+                    labelText: 'Carpeta de grabaciones',
+                    hintText: Platform.isWindows
+                        ? r'C:\Users\TuUsuario\Music\XtremeStudio'
+                        : '${Platform.environment['HOME'] ?? '~'}/Música/XtremeStudio',
                   ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      OutlinedButton(
-                        onPressed: () async {
-                          settings.recordDirectory = _recordDirController.text
-                              .trim();
-                          await widget.onChanged(settings);
-                          widget.onMessage('Carpeta guardada');
-                        },
-                        child: const Text('Guardar carpeta'),
-                      ),
-                      const SizedBox(width: 12),
-                      if (settings.recordDirectory.isNotEmpty)
-                        Expanded(
-                          child: Text(
-                            Directory(settings.recordDirectory).existsSync()
-                                ? 'Carpeta valida'
-                                : 'La carpeta no existe: se creara al emitir',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color:
-                                  Directory(
-                                    settings.recordDirectory,
-                                  ).existsSync()
-                                  ? AppColors.live
-                                  : AppColors.warning,
-                            ),
+                  onSubmitted: (v) async {
+                    settings.recordDirectory = v.trim();
+                    await widget.onChanged(settings);
+                  },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    OutlinedButton(
+                      onPressed: () async {
+                        settings.recordDirectory = _recordDirController.text
+                            .trim();
+                        await widget.onChanged(settings);
+                        widget.onMessage('Carpeta guardada');
+                      },
+                      child: const Text('Guardar carpeta'),
+                    ),
+                    const SizedBox(width: 12),
+                    if (settings.recordDirectory.isNotEmpty)
+                      Expanded(
+                        child: Text(
+                          Directory(settings.recordDirectory).existsSync()
+                              ? 'Carpeta valida'
+                              : 'La carpeta no existe: se creara al grabar',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color:
+                                Directory(
+                                  settings.recordDirectory,
+                                ).existsSync()
+                                ? AppColors.live
+                                : AppColors.warning,
                           ),
                         ),
-                    ],
+                      ),
+                  ],
+                ),
+                if (settings.recordDirectory.trim().isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text(
+                      'Sin carpeta configurada no se puede grabar (ni la copia '
+                      'al aire ni "Grabar sin emitir").',
+                      style: TextStyle(
+                        color: AppColors.warning,
+                        fontSize: 11.5,
+                      ),
+                    ),
                   ),
-                ],
               ],
             ),
           ),
@@ -757,17 +786,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  String _selectedDeviceId() {
+  /// Dispositivo guardado, buscando por `id` (la seleccion persistida).
+  ///
+  /// Linux puede listar el mismo `id` como fuente de Pulse y como PCM de ALSA;
+  /// se toma la primera coincidencia (Pulse se lista primero), que es la misma
+  /// que resuelve el motor a partir de la lista.
+  InputDevice? _selectedDevice() {
     final saved = widget.settings.lastDeviceId;
-    // Sin eleccion explicita no se marca ninguna entrada: el DJ decide cual
-    // usar. Mientras no elija, la captura usa el dispositivo predeterminado
-    // del sistema, igual que antes.
-    if (saved.isEmpty) return '';
+    if (saved.isEmpty) return null;
     for (final d in widget.devices) {
-      if (d.id == saved) return d.id;
+      if (d.id == saved) return d;
     }
-    return '';
+    return null;
   }
+
+  /// Clave unica del dispositivo elegido para los widgets de radio.
+  String _selectedDeviceKey() => _selectedDevice()?.selectionKey ?? '';
 
   Future<void> _selectDevice(InputDevice device) async {
     widget.settings.lastDeviceId = device.id;

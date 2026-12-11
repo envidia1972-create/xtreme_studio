@@ -103,16 +103,40 @@ class AudioSettings {
     this.bitrateKbps = 128,
     this.sampleRate = 44100,
     this.channels = 2,
+    this.recordingCodec,
+    this.recordingBitrateKbps,
   });
 
   final AudioCodec codec;
 
-  /// Tasa de bits del streaming y de la grabacion, en kbps.
+  /// Tasa de bits del streaming, en kbps.
   final int bitrateKbps;
   final int sampleRate;
 
   /// 1 = mono, 2 = estereo.
   final int channels;
+
+  /// Codec de la grabacion local de esta emisora.
+  ///
+  /// `null` significa "el mismo que el stream": asi los perfiles guardados por
+  /// versiones anteriores, que no tenian este campo, siguen grabando con el
+  /// codec y el bitrate que ya usaban.
+  final AudioCodec? recordingCodec;
+
+  /// Bitrate de la grabacion local, en kbps. `null` = el del stream.
+  final int? recordingBitrateKbps;
+
+  /// Codec efectivo de la grabacion (propio o heredado del stream).
+  AudioCodec get effectiveRecordingCodec => recordingCodec ?? codec;
+
+  /// Bitrate efectivo de la grabacion (propio o heredado del stream).
+  int get effectiveRecordingBitrateKbps => recordingBitrateKbps ?? bitrateKbps;
+
+  /// `true` si la emisora usa la calidad del stream tal cual.
+  ///
+  /// Es el caso de los perfiles viejos y el valor por defecto del editor.
+  bool get usesStreamRecordingQuality =>
+      recordingCodec == null && recordingBitrateKbps == null;
 
   static const List<int> bitrateOptions = [64, 96, 128, 160, 192, 256, 320];
   static const List<int> sampleRateOptions = [22050, 32000, 44100, 48000];
@@ -122,11 +146,20 @@ class AudioSettings {
     int? bitrateKbps,
     int? sampleRate,
     int? channels,
+    AudioCodec? recordingCodec,
+    int? recordingBitrateKbps,
+    bool inheritStreamQuality = false,
   }) => AudioSettings(
     codec: codec ?? this.codec,
     bitrateKbps: bitrateKbps ?? this.bitrateKbps,
     sampleRate: sampleRate ?? this.sampleRate,
     channels: channels ?? this.channels,
+    recordingCodec: inheritStreamQuality
+        ? null
+        : (recordingCodec ?? this.recordingCodec),
+    recordingBitrateKbps: inheritStreamQuality
+        ? null
+        : (recordingBitrateKbps ?? this.recordingBitrateKbps),
   );
 
   Map<String, dynamic> toJson() => {
@@ -134,14 +167,43 @@ class AudioSettings {
     'bitrateKbps': bitrateKbps,
     'sampleRate': sampleRate,
     'channels': channels,
+    // Solo se guardan cuando la emisora tiene una calidad propia. Si faltan,
+    // el perfil hereda la del stream (compatibilidad con versiones viejas).
+    if (recordingCodec != null) 'recordingCodec': recordingCodec!.id,
+    if (recordingBitrateKbps != null)
+      'recordingBitrateKbps': recordingBitrateKbps,
   };
 
-  factory AudioSettings.fromJson(Map<String, dynamic> json) => AudioSettings(
-    codec: AudioCodec.fromId(json['codec'] as String?),
-    bitrateKbps: (json['bitrateKbps'] as num?)?.toInt() ?? 128,
-    sampleRate: (json['sampleRate'] as num?)?.toInt() ?? 44100,
-    channels: (json['channels'] as num?)?.toInt() ?? 2,
-  );
+  factory AudioSettings.fromJson(Map<String, dynamic> json) {
+    final codec = AudioCodec.fromId(json['codec'] as String?);
+    final bitrate = (json['bitrateKbps'] as num?)?.toInt() ?? 128;
+    final rawRecording = json['recordingCodec'] as String?;
+    final recordingCodec = rawRecording == null || rawRecording.isEmpty
+        ? null
+        : AudioCodec.fromId(rawRecording);
+    var recordingBitrate = (json['recordingBitrateKbps'] as num?)?.toInt();
+    if (recordingCodec != null) {
+      // Un bitrate guardado fuera de las opciones del codec (por ejemplo, tras
+      // editar el JSON a mano) se corrige al valor tipico mas cercano.
+      if (recordingBitrate == null ||
+          !recordingCodec.bitrateOptions.contains(recordingBitrate)) {
+        recordingBitrate = recordingCodec.bitrateOptions.contains(128)
+            ? 128
+            : recordingCodec.bitrateOptions.first;
+      }
+    } else {
+      // Sin codec de grabacion no se guarda un bitrate suelto: se hereda.
+      recordingBitrate = null;
+    }
+    return AudioSettings(
+      codec: codec,
+      bitrateKbps: bitrate,
+      sampleRate: (json['sampleRate'] as num?)?.toInt() ?? 44100,
+      channels: (json['channels'] as num?)?.toInt() ?? 2,
+      recordingCodec: recordingCodec,
+      recordingBitrateKbps: recordingBitrate,
+    );
+  }
 }
 
 /// Un perfil de emisora: a donde y como se transmite.
@@ -373,6 +435,15 @@ class ServerProfile {
       problems.add(
         '${audio.codec.label} admite estos bitrates: '
         '${audio.codec.bitrateOptions.join(', ')} kbps',
+      );
+    }
+    final recordingCodec = audio.effectiveRecordingCodec;
+    if (!recordingCodec.bitrateOptions.contains(
+      audio.effectiveRecordingBitrateKbps,
+    )) {
+      problems.add(
+        'La grabacion con ${recordingCodec.label} admite estos bitrates: '
+        '${recordingCodec.bitrateOptions.join(', ')} kbps',
       );
     }
     if (protocol == ServerProtocol.shoutcast1 &&

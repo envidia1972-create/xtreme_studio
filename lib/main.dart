@@ -102,6 +102,13 @@ class _StudioHomeState extends State<StudioHome> {
   Set<AudioCodec> _normalCodecs = const {AudioCodec.mp3};
   Set<AudioCodec> _aacCodecs = const {};
 
+  /// FFmpeg efectivo para la **grabacion** de la emisora activa.
+  ///
+  /// La calidad de grabacion puede diferir de la del stream: si graba AAC+ usa
+  /// la carpeta fija y, si graba MP3/AAC-LC, el FFmpeg normal. Vacio = no se
+  /// puede grabar con esa calidad.
+  String _recordingFfmpegPath = '';
+
   /// La carpeta fija existe y su binario reporta `libfdk_aac`.
   bool _aacFfmpegUsable = false;
   bool _loading = true;
@@ -261,11 +268,21 @@ class _StudioHomeState extends State<StudioHome> {
       aacPath: ProfileStore.aacFfmpegPath,
       aacAvailable: _aacFfmpegUsable,
     );
+    // La grabacion puede tener otro codec (y por lo tanto otro FFmpeg): se
+    // resuelve por separado para que el motor no codifique con el binario
+    // equivocado.
+    final recordingEffective = ProfileStore.resolveFfmpegForCodec(
+      codec: active?.audio.effectiveRecordingCodec ?? AudioCodec.mp3,
+      normalPath: _normalFfmpegPath,
+      aacPath: ProfileStore.aacFfmpegPath,
+      aacAvailable: _aacFfmpegUsable,
+    );
 
     if (!mounted) return;
     setState(() {
       _availableCodecs = codecs;
       _ffmpegPath = effective;
+      _recordingFfmpegPath = recordingEffective;
     });
     await _configureSoundboard(active);
 
@@ -274,6 +291,8 @@ class _StudioHomeState extends State<StudioHome> {
       'audio: codec=${active?.audio.codec.label ?? "(sin emisora)"} '
           'ffmpeg_normal="${_normalFfmpegPath.isEmpty ? "(no encontrado)" : _normalFfmpegPath}" '
           'ffmpeg_efectivo="${effective.isEmpty ? "(no encontrado)" : effective}" '
+          'grabacion=${active?.audio.effectiveRecordingCodec.label ?? "(sin emisora)"} '
+          'ffmpeg_grabacion="${recordingEffective.isEmpty ? "(no encontrado)" : recordingEffective}" '
           'aac+_disponible=$_aacFfmpegUsable',
     );
   }
@@ -290,7 +309,13 @@ class _StudioHomeState extends State<StudioHome> {
     final path = _ffmpegPath.isNotEmpty ? _ffmpegPath : _normalFfmpegPath;
     return _soundboard.configure(
       ffmpegPath: path,
-      backend: backend ?? _captureBackend ?? CaptureBackend.forPlatform(),
+      // El soundboard captura con el mismo backend que la entrada elegida: en
+      // Linux puede ser ALSA aunque el capturador global sea Pulse.
+      backend:
+          _chosenDeviceBackend() ??
+          backend ??
+          _captureBackend ??
+          CaptureBackend.forPlatform(),
       sampleRate: active?.audio.sampleRate ?? 44100,
       channels: active?.audio.channels ?? 2,
     );
@@ -344,6 +369,21 @@ class _StudioHomeState extends State<StudioHome> {
     return '';
   }
 
+  /// Backend del dispositivo elegido, si la lista lo conoce.
+  ///
+  /// Linux mezcla fuentes de Pulse y PCM de ALSA: el motor tiene que abrir la
+  /// entrada con el capturador de **ese** dispositivo. Cuando no hay dato (el
+  /// dispositivo desaparecio o es el `default` historico) se devuelve `null` y
+  /// el motor usa el capturador global.
+  CaptureBackend? _chosenDeviceBackend() {
+    final id = _chosenDeviceId();
+    if (id.isEmpty) return null;
+    for (final device in _devices) {
+      if (device.id == id) return device.backend;
+    }
+    return null;
+  }
+
   /// Crea el motor si hace falta y lo deja capturando para el vumetro.
   ///
   /// El motor es el unico dueno del microfono: fuera del aire solo mide, y al
@@ -361,6 +401,7 @@ class _StudioHomeState extends State<StudioHome> {
       return null;
     }
     final backend = _captureBackend;
+    final deviceBackend = _chosenDeviceBackend();
     var engine = _engine;
 
     final reusable =
@@ -368,6 +409,7 @@ class _StudioHomeState extends State<StudioHome> {
         identical(engine.profile, profile) &&
         engine.deviceName == device &&
         engine.captureBackend == backend &&
+        engine.deviceBackend == deviceBackend &&
         engine.ffmpegPath == _ffmpegPath;
 
     if (!reusable) {
@@ -380,6 +422,8 @@ class _StudioHomeState extends State<StudioHome> {
         gainDb: profile.gainDb,
         deviceName: device,
         captureBackend: backend,
+        deviceBackend: deviceBackend,
+        recordingFfmpegPath: _recordingFfmpegPath,
         soundboard: _soundboard.mixer,
         // La grabacion es un ajuste global de la app (Ajustes), no del perfil.
         recordLocally: _settings.recordLocally,
@@ -392,12 +436,14 @@ class _StudioHomeState extends State<StudioHome> {
       setState(() => _engine = engine);
     } else {
       // El perfil y los ajustes pueden cambiar sin que haga falta reabrir el
-      // microfono (por ejemplo, la ganancia o la carpeta de grabacion).
+      // microfono (por ejemplo, la ganancia, la carpeta o la calidad de
+      // grabacion).
       if (engine.gainDb != profile.gainDb) {
         await engine.setGain(profile.gainDb);
       }
       engine.recordLocally = _settings.recordLocally;
       engine.recordDirectory = _settings.recordDirectory;
+      engine.recordingFfmpegPath = _recordingFfmpegPath;
       engine.keepScreenAwake = _settings.keepAwakeWhileLive;
     }
     return engine;
@@ -484,6 +530,16 @@ class _StudioHomeState extends State<StudioHome> {
       _showMessage('Primero agrega y elegi una emisora');
       return;
     }
+    // "Solo grabar" y "al aire" son excluyentes. El boton ya esta deshabilitado
+    // en esa pantalla; el motor tambien lo rechaza, pero se avisa aca para que
+    // el DJ sepa que hacer.
+    if (_snapshot.soloRecording || _engine?.isSoloRecording == true) {
+      _showMessage(
+        'Estas grabando sin emitir. Detene la grabacion antes de salir al aire.',
+        isError: true,
+      );
+      return;
+    }
     final problems = profile.validate();
     if (problems.isNotEmpty) {
       _showMessage(problems.first);
@@ -524,6 +580,21 @@ class _StudioHomeState extends State<StudioHome> {
         isError: true,
       );
       return;
+    }
+    // La copia local puede tener otra calidad. Si el codec elegido no existe en
+    // el FFmpeg que le corresponde, se avisa; salir al aire no se bloquea
+    // porque el stream debe poder seguir sin la copia local.
+    final recordingCodec = profile.audio.effectiveRecordingCodec;
+    if (_settings.recordLocally &&
+        _settings.recordDirectory.trim().isNotEmpty &&
+        !_availableCodecs.contains(recordingCodec)) {
+      _showMessage(
+        'La grabacion local usa ${recordingCodec.label}, que este FFmpeg no '
+        'puede codificar: se emitira sin copia en disco. Cambia la calidad de '
+        'grabacion en la emisora o instala una build con '
+        '${recordingCodec.encoder}.',
+        isError: true,
+      );
     }
     if (_chosenDeviceId().isEmpty) {
       _showMessage(
@@ -763,12 +834,112 @@ class _StudioHomeState extends State<StudioHome> {
   /// "entrar al aire" engancha el codificador sin reabrir el microfono.
   Future<void> _goOffAir() async {
     _soundboard.setLive(false);
+    // Si el motor esta en "Solo grabar", el boton de salir no aplica: se cierra
+    // la grabacion y se vuelve al preview.
+    if (_snapshot.soloRecording || _engine?.isSoloRecording == true) {
+      await _stopSoloRecording();
+      return;
+    }
     final engine = _engine;
     if (engine == null) return;
     _stopSignalMonitoring();
     await engine.goOffAir();
     if (!mounted) return;
     setState(() => _signalCheck = null);
+  }
+
+  /// Graba sin conectarse al servidor, usando la misma captura y el soundboard.
+  ///
+  /// La carpeta es la de Ajustes. Si no esta configurada no se arranca: un
+  /// archivo sin destino seria un fallo silencioso.
+  Future<void> _startSoloRecording() async {
+    final profile = _activeProfile;
+    if (profile == null) {
+      _showMessage('Primero agrega y elegi una emisora');
+      return;
+    }
+    if (_settings.recordDirectory.trim().isEmpty) {
+      _showMessage(
+        'Configura la carpeta de grabaciones en Ajustes antes de grabar sin '
+        'emitir.',
+        isError: true,
+      );
+      return;
+    }
+
+    // La calidad de grabacion es por emisora y puede usar otro FFmpeg (AAC+
+    // vive en la carpeta fija). Se resuelve antes de abrir la captura.
+    final recordingCodec = profile.audio.effectiveRecordingCodec;
+    await _refreshFfmpegRouting(
+      active: profile,
+      redetectNormal:
+          _normalFfmpegPath.isEmpty || !File(_normalFfmpegPath).existsSync(),
+      redetectAac:
+          recordingCodec == AudioCodec.aacPlus ||
+          profile.audio.codec == AudioCodec.aacPlus,
+    );
+    if (_recordingFfmpegPath.isEmpty) {
+      _showMessage(
+        'No hay un FFmpeg disponible para grabar en '
+        '${recordingCodec.label}. Revisa la ruta en Ajustes'
+        '${recordingCodec == AudioCodec.aacPlus ? ' o copia una build con libfdk_aac en ${ProfileStore.aacFfmpegPath}' : ''}.',
+        isError: true,
+      );
+      return;
+    }
+    if (!_availableCodecs.contains(recordingCodec)) {
+      _showMessage(
+        'El FFmpeg instalado no puede codificar ${recordingCodec.label} para '
+        'la grabacion. Elegi otro codec en la emisora o instala una build con '
+        '${recordingCodec.encoder}.',
+        isError: true,
+      );
+      return;
+    }
+    if (_chosenDeviceId().isEmpty) {
+      _showMessage(
+        'Elegi un dispositivo de entrada en Ajustes antes de grabar.',
+        isError: true,
+      );
+      return;
+    }
+
+    final engine = await _prepareEngine();
+    if (engine == null) {
+      _showMessage(
+        'No se pudo preparar el motor de audio. Revisa FFmpeg y el '
+        'dispositivo de entrada en Ajustes.',
+        isError: true,
+      );
+      return;
+    }
+    if (engine.snapshot.isLive) {
+      _showMessage(
+        'Ya estas al aire: usa la grabacion de la emision (Ajustes > '
+        'Grabacion local).',
+        isError: true,
+      );
+      return;
+    }
+
+    final ok = await engine.startSoloRecording();
+    if (!ok && mounted) {
+      _showMessage(
+        engine.snapshot.lastError ?? 'No se pudo iniciar la grabacion sin emitir.',
+        isError: true,
+      );
+    }
+  }
+
+  /// Detiene la grabacion sin emitir y deja el preview normal.
+  Future<void> _stopSoloRecording() async {
+    final engine = _engine;
+    if (engine == null) return;
+    await engine.stopSoloRecording();
+    if (!mounted) return;
+    // La captura sigue viva, pero se asegura que el preview se reenganche si
+    // el motor se detuvo por un fallo.
+    if (!engine.isCapturing) await _startPreview();
   }
 
   /// Reacciona cuando la captura se detiene por falta de dispositivo.
@@ -1031,6 +1202,8 @@ class _StudioHomeState extends State<StudioHome> {
                         onTrackChanged: _setTrack,
                         onGainChanged: _changeGain,
                         onOpenProfiles: () => setState(() => _tabIndex = 1),
+                        onStartRecording: _startSoloRecording,
+                        onStopRecording: _stopSoloRecording,
                       ),
                       ProfilesScreen(
                         profiles: _profiles,
@@ -1176,6 +1349,34 @@ class _TopBar extends StatelessWidget {
               child: const Text(
                 'FFmpeg no detectado',
                 style: TextStyle(color: AppColors.warning, fontSize: 12),
+              ),
+            ),
+          if (snapshot.soloRecording)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              margin: const EdgeInsets.only(right: 12),
+              decoration: BoxDecoration(
+                color: AppColors.onAir.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: AppColors.onAir.withValues(alpha: 0.5),
+                ),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.fiber_manual_record, size: 12, color: AppColors.onAir),
+                  SizedBox(width: 5),
+                  Text(
+                    'GRABANDO SIN EMITIR',
+                    style: TextStyle(
+                      color: AppColors.onAir,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ],
               ),
             ),
           if (profile != null)

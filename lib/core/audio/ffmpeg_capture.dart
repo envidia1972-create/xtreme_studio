@@ -65,6 +65,7 @@ class InputDevice {
     required this.id,
     required this.name,
     this.isMonitor = false,
+    this.backend,
   });
 
   /// Identificador que se le pasa a FFmpeg.
@@ -83,9 +84,27 @@ class InputDevice {
   /// emitir musica que reproduce otro programa.
   final bool isMonitor;
 
+  /// Capturador con el que se abre **este** dispositivo (`pulse`, `alsa`,
+  /// `dshow`).
+  ///
+  /// Linux lista fuentes de PulseAudio/PipeWire y PCM de ALSA a la vez: no
+  /// todos los dispositivos se abren con el mismo capturador. El motor usa
+  /// este valor para el dispositivo elegido y solo cae al capturador global
+  /// cuando es `null` (por ejemplo, el `default` historico).
+  final CaptureBackend? backend;
+
+  /// Clave unica para la interfaz.
+  ///
+  /// El [id] solo puede repetirse entre backends distintos (un mismo nombre
+  /// existe como fuente de Pulse y como PCM de ALSA). La seleccion se guarda
+  /// por [id] como siempre, pero los widgets necesitan distinguir ambas lineas.
+  String get selectionKey => '${backend?.ffmpegName ?? 'auto'}:$id';
+
   @override
   String toString() => name;
 
+  /// La igualdad sigue siendo por [id] para no cambiar el comportamiento
+  /// historico de la seleccion guardada y de las comparaciones existentes.
   @override
   bool operator ==(Object other) => other is InputDevice && other.id == id;
 
@@ -369,30 +388,62 @@ class FfmpegLocator {
     return _listLinuxDevices(chosen);
   }
 
-  /// Dispositivos de Linux para el backend elegido.
+  /// Dispositivos de Linux: **todas** las lineas que se pueden capturar.
   ///
-  /// Se agrega siempre una entrada `default`: es valida tanto en PulseAudio como
-  /// en ALSA y evita que el DJ se quede sin ninguna opcion si la enumeracion
-  /// falla (por ejemplo, `pactl` no instalado pero el servidor funcionando).
-  Future<List<InputDevice>> _listLinuxDevices(CaptureBackend backend) async {
+  /// Se listan a la vez las fuentes de PulseAudio/PipeWire (incluidos los
+  /// monitores) y los PCM de ALSA. No se elige una lista segun el capturador
+  /// global: un equipo puede tener un microfono solo en ALSA y un monitor solo
+  /// en Pulse, y ocultar una de las dos familias dejaria al DJ sin su entrada.
+  ///
+  /// Si `pactl` o `arecord` no existen (o el servidor de audio no responde) esa
+  /// familia devuelve una lista vacia y la otra sigue funcionando. Nunca se
+  /// rompe la enumeracion completa.
+  Future<List<InputDevice>> _listLinuxDevices(CaptureBackend preferred) async {
+    // Se evita esperar el timeout de `pactl` cuando ya se sabe que el servidor
+    // no esta escuchando. Si no se puede saber (`null`, por ejemplo sin
+    // `pactl`), se intenta igual: la lista no debe quedar vacia por suponer.
+    final pulseReachable = await _pulseServerReachable();
+    final pulse = pulseReachable == false
+        ? const <InputDevice>[]
+        : await _listPulseSources();
+
+    // ALSA no tiene servidor: `arecord` responde rapido (o no existe).
+    final alsa = await _listAlsaDevices();
+
+    return combineLinuxDevices(
+      pulse: pulse,
+      alsa: alsa,
+      defaultBackend: preferred,
+    );
+  }
+
+  /// Combina las listas de Pulse y ALSA en una sola, sin duplicados exactos.
+  ///
+  /// Se agrega siempre `default` al principio: es valida tanto en PulseAudio
+  /// como en ALSA (con el backend preferido) y evita que el DJ se quede sin
+  /// ninguna opcion si la enumeracion falla.
+  ///
+  /// Dos entradas con el **mismo id y el mismo backend** son el mismo
+  /// dispositivo y se muestran una vez. El mismo id en backends distintos se
+  /// conserva: son dos lineas reales y elegir una u otra cambia la captura.
+  static List<InputDevice> combineLinuxDevices({
+    required List<InputDevice> pulse,
+    required List<InputDevice> alsa,
+    CaptureBackend? defaultBackend,
+  }) {
     final devices = <InputDevice>[
-      const InputDevice(
+      InputDevice(
         id: 'default',
         name: 'Predeterminado del sistema (default)',
+        backend: defaultBackend,
       ),
     ];
-
-    if (backend == CaptureBackend.alsa) {
-      devices.addAll(await _listAlsaDevices());
-    } else {
-      devices.addAll(await _listPulseSources());
+    final seen = <String>{'default'};
+    for (final device in [...pulse, ...alsa]) {
+      final key = '${device.backend?.ffmpegName ?? 'auto'}\u0000${device.id}';
+      if (seen.add(key)) devices.add(device);
     }
-
-    final seen = <String>{};
-    return [
-      for (final device in devices)
-        if (seen.add(device.id)) device,
-    ];
+    return devices;
   }
 
   /// Lee las fuentes de PulseAudio/PipeWire.
@@ -446,7 +497,14 @@ class FfmpegLocator {
         label = 'Monitor: $label';
       }
 
-      devices.add(InputDevice(id: name, name: label, isMonitor: isMonitor));
+      devices.add(
+        InputDevice(
+          id: name,
+          name: label,
+          isMonitor: isMonitor,
+          backend: CaptureBackend.pulse,
+        ),
+      );
     }
     return devices;
   }
@@ -460,24 +518,35 @@ class FfmpegLocator {
     return match?.group(1)?.trim();
   }
 
-  /// Lee las entradas de ALSA.
+  /// Lee **todas** las entradas de ALSA.
   ///
-  /// Primero se intenta `arecord -l` (tarjetas de sonido reales). Si el equipo
-  /// solo tiene dispositivos virtuales (por ejemplo, el plugin `pipewire` de
-  /// ALSA), esa salida viene vacia y se usa `arecord -L`, que lista todos los
-  /// PCM disponibles.
+  /// Se combinan las tarjetas reales de `arecord -l` y todos los PCM de
+  /// `arecord -L` (que incluye dispositivos virtuales como `pipewire`,
+  /// `pulse`, `plughw:CARD=...`). Antes se usaba una lista **o** la otra: si
+  /// habia una tarjeta real, los PCM virtuales no aparecian y el DJ perdia
+  /// entradas validas.
   Future<List<InputDevice>> _listAlsaDevices() async {
     const cLocale = {'LANG': 'C', 'LC_ALL': 'C'};
+    final devices = <InputDevice>[];
+    final seen = <String>{};
+
+    void addAll(Iterable<InputDevice> found) {
+      for (final device in found) {
+        if (seen.add(device.id)) devices.add(device);
+      }
+    }
 
     final listResult = await _runTool('arecord', ['-l'], environment: cLocale);
     if (listResult != null) {
-      final devices = parseAlsaCards(_decode(listResult.stdout));
-      if (devices.isNotEmpty) return devices;
+      addAll(parseAlsaCards(_decode(listResult.stdout)));
     }
 
     final pcmResult = await _runTool('arecord', ['-L'], environment: cLocale);
-    if (pcmResult == null) return const [];
-    return parseAlsaPcms(_decode(pcmResult.stdout));
+    if (pcmResult != null) {
+      addAll(parseAlsaPcms(_decode(pcmResult.stdout)));
+    }
+
+    return devices;
   }
 
   /// Extrae las tarjetas de `arecord -l`.
@@ -498,7 +567,13 @@ class FfmpegLocator {
       final deviceName = match.group(4)!.trim();
       final id = 'plughw:$card,$deviceNumber';
       if (!seen.add(id)) continue;
-      devices.add(InputDevice(id: id, name: '$cardName: $deviceName ($id)'));
+      devices.add(
+        InputDevice(
+          id: id,
+          name: '$cardName: $deviceName ($id)',
+          backend: CaptureBackend.alsa,
+        ),
+      );
     }
     return devices;
   }
@@ -547,6 +622,7 @@ class FfmpegLocator {
       InputDevice(
         id: id,
         name: description.isEmpty ? id : '$id — $description',
+        backend: CaptureBackend.alsa,
       ),
     );
   }
@@ -566,7 +642,9 @@ class FfmpegLocator {
       if (kind != 'audio') continue;
       if (name.startsWith('@device')) continue;
       if (seen.add(name)) {
-        devices.add(InputDevice(id: name, name: name));
+        devices.add(
+          InputDevice(id: name, name: name, backend: CaptureBackend.dshow),
+        );
       }
     }
     return devices;
@@ -948,92 +1026,158 @@ class FfmpegProcess {
   String? _lastStopDetail;
 }
 
-/// Calcula nivel de audio (peak y RMS) desde PCM.
+/// Calcula nivel de audio (peak y RMS) desde PCM, **canal por canal**.
 ///
 /// Se calcula en Dart a proposito: decodificar el MP3 otra vez solo para medir
 /// seria desperdiciar CPU en la cabina del DJ. Acepta PCM entero de 16 bits
 /// ([feed]) o coma flotante de 32 bits ([feedFloat]).
 ///
+/// [channels] indica como esta entrelazado el PCM (1 = mono, 2 = estereo). El
+/// motor lo toma de la captura real, que FFmpeg ya entrega con los canales del
+/// perfil. En estereo se miden L y R por separado; en mono el mismo nivel se
+/// refleja en los dos canales, para que el vumetro no muestre un canal muerto
+/// que en realidad no existe.
+///
 /// La misma instancia mide antes y despues de entrar al aire: no hay dos
 /// vumetros con ajustes distintos.
 class LevelMeter {
-  LevelMeter({this.smoothing = 0.35});
+  LevelMeter({this.smoothing = 0.35, int channels = 1})
+    : channels = channels <= 1 ? 1 : 2;
 
   /// 0 = sin suavizado, 1 = congelado. Suaviza el movimiento del vumetro.
   final double smoothing;
-  double _peakDb = -60;
-  double _rmsDb = -60;
-  double _peakHoldDb = -60;
-  DateTime _peakHoldAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  /// Pico actual en dBFS (-60 a 0).
-  double get peakDb => _peakDb;
+  /// Canales del PCM medido: 1 = mono, 2 = estereo.
+  final int channels;
 
-  /// Pico retenido para el numero del vumetro.
+  /// `true` si el PCM es estereo y cada canal se mide por separado.
+  bool get isStereo => channels >= 2;
+
+  static const double _floorDb = -60;
+  static DateTime _epoch() => DateTime.fromMillisecondsSinceEpoch(0);
+
+  final List<double> _peakDb = [-60, -60];
+  final List<double> _rmsDb = [-60, -60];
+  final List<double> _peakHoldDb = [-60, -60];
+  final List<DateTime> _peakHoldAt = [_epoch(), _epoch()];
+
+  /// Pico actual en dBFS (-60 a 0), el mayor de los dos canales.
+  double get peakDb => math.max(_peakDb[0], _peakDb[1]);
+
+  /// Pico retenido para el numero del vumetro (mayor de los dos canales).
   ///
   /// Mantiene el maximo durante 2 segundos para que la lectura no baile con
   /// cada bloque de PCM. La barra sigue usando [peakDb].
-  double get peakHoldDb => _peakHoldDb;
+  double get peakHoldDb => math.max(_peakHoldDb[0], _peakHoldDb[1]);
 
-  /// RMS (nivel promedio percibido) en dBFS.
-  double get rmsDb => _rmsDb;
+  /// RMS (nivel promedio percibido) en dBFS, el mayor de los dos canales.
+  ///
+  /// Se conserva por compatibilidad. La interfaz usa [rmsDbLeft] y
+  /// [rmsDbRight] para dibujar cada barra.
+  double get rmsDb => math.max(_rmsDb[0], _rmsDb[1]);
+
+  /// Pico actual del canal izquierdo.
+  double get peakDbLeft => _peakDb[0];
+
+  /// Pico actual del canal derecho. En mono es igual al izquierdo.
+  double get peakDbRight => _peakDb[1];
+
+  /// Pico retenido del canal izquierdo.
+  double get peakHoldDbLeft => _peakHoldDb[0];
+
+  /// Pico retenido del canal derecho. En mono es igual al izquierdo.
+  double get peakHoldDbRight => _peakHoldDb[1];
+
+  /// RMS del canal izquierdo.
+  double get rmsDbLeft => _rmsDb[0];
+
+  /// RMS del canal derecho. En mono es igual al izquierdo.
+  double get rmsDbRight => _rmsDb[1];
 
   /// `true` si la senal esta practicamente en silencio.
-  bool get isSilent => _peakDb < -50;
+  bool get isSilent => peakDb < -50;
 
   /// Alimenta un bloque PCM s16le y actualiza los niveles.
   void feed(Uint8List pcm) {
     if (pcm.length < 2) return;
     final sampleCount = pcm.length ~/ 2;
-    var peak = 0.0;
-    var sumSquares = 0.0;
+    final frameCount = sampleCount ~/ channels;
+    if (frameCount == 0) return;
+    final usableSamples = frameCount * channels;
 
-    final view = ByteData.sublistView(pcm, 0, sampleCount * 2);
-    for (var i = 0; i < sampleCount; i++) {
+    final view = ByteData.sublistView(pcm, 0, usableSamples * 2);
+    final peaks = [0.0, 0.0];
+    final sums = [0.0, 0.0];
+    final counts = [0, 0];
+    for (var i = 0; i < usableSamples; i++) {
+      final ch = channels == 1 ? 0 : i % 2;
       final sample = view.getInt16(i * 2, Endian.little) / 32768.0;
       final abs = sample.abs();
-      if (abs > peak) peak = abs;
-      sumSquares += sample * sample;
+      if (abs > peaks[ch]) peaks[ch] = abs;
+      sums[ch] += sample * sample;
+      counts[ch]++;
     }
-    _update(peak, sampleCount > 0 ? math.sqrt(sumSquares / sampleCount) : 0.0);
+    _update(peaks, sums, counts);
   }
 
   /// Alimenta un bloque PCM `f32le` (el que produce la captura y procesa
   /// [GainStage]).
   ///
-  /// Mide la senal **despues** de la ganancia, que es exactamente la que recibe
-  /// el codificador. Asi el vumetro cambia al mover el control y no hay
-  /// diferencia entre estar al aire o no.
+  /// Mide la senal **despues** de la ganancia y de la mezcla del soundboard,
+  /// que es exactamente la que recibe el codificador. Asi el vumetro cambia al
+  /// mover el control y no hay diferencia entre estar al aire o no.
   void feedFloat(Uint8List pcm) {
     final sampleCount = pcm.length ~/ 4;
-    if (sampleCount == 0) return;
-    var peak = 0.0;
-    var sumSquares = 0.0;
+    final frameCount = sampleCount ~/ channels;
+    if (frameCount == 0) return;
+    final usableSamples = frameCount * channels;
 
-    final view = ByteData.sublistView(pcm, 0, sampleCount * 4);
-    for (var i = 0; i < sampleCount; i++) {
+    final view = ByteData.sublistView(pcm, 0, usableSamples * 4);
+    final peaks = [0.0, 0.0];
+    final sums = [0.0, 0.0];
+    final counts = [0, 0];
+    for (var i = 0; i < usableSamples; i++) {
+      final ch = channels == 1 ? 0 : i % 2;
       final sample = view.getFloat32(i * 4, Endian.little);
       if (!sample.isFinite) continue;
       final abs = sample.abs();
-      if (abs > peak) peak = abs;
-      sumSquares += sample * sample;
+      if (abs > peaks[ch]) peaks[ch] = abs;
+      sums[ch] += sample * sample;
+      counts[ch]++;
     }
-    _update(peak, math.sqrt(sumSquares / sampleCount));
+    _update(peaks, sums, counts);
   }
 
-  void _update(double peak, double rms) {
+  void _update(List<double> peaks, List<double> sums, List<int> counts) {
+    for (var ch = 0; ch < channels; ch++) {
+      final rms = counts[ch] == 0 ? 0.0 : math.sqrt(sums[ch] / counts[ch]);
+      _updateChannel(ch, peaks[ch], rms);
+    }
+    // En mono no existe un segundo canal: se copia el nivel medido para que la
+    // barra R muestre lo mismo que la L en lugar de quedarse en -60.
+    if (channels == 1) {
+      for (var ch = 1; ch < 2; ch++) {
+        _peakDb[ch] = _peakDb[0];
+        _rmsDb[ch] = _rmsDb[0];
+        _peakHoldDb[ch] = _peakHoldDb[0];
+        _peakHoldAt[ch] = _peakHoldAt[0];
+      }
+    }
+  }
+
+  void _updateChannel(int ch, double peak, double rms) {
     final newPeak = _toDb(peak);
     final newRms = _toDb(rms);
 
     // Caida suave: evita que el vumetro "tiemble" en cada bloque.
-    _peakDb = _smooth(_peakDb, newPeak);
-    _rmsDb = _smooth(_rmsDb, newRms);
+    _peakDb[ch] = _smooth(_peakDb[ch], newPeak);
+    _rmsDb[ch] = _smooth(_rmsDb[ch], newRms);
 
     final now = DateTime.now();
-    if (newPeak >= _peakHoldDb ||
-        now.difference(_peakHoldAt) > const Duration(seconds: 2)) {
-      _peakHoldDb = newPeak;
-      _peakHoldAt = now;
+    if (newPeak >= _peakHoldDb[ch] ||
+        now.difference(_peakHoldAt[ch]) > const Duration(seconds: 2)) {
+      _peakHoldDb[ch] = newPeak;
+      _peakHoldAt[ch] = now;
     }
   }
 
@@ -1043,8 +1187,10 @@ class LevelMeter {
   /// durante dos segundos el nivel anterior, y pareceria que el control no
   /// responde.
   void clearHold() {
-    _peakHoldDb = -60;
-    _peakHoldAt = DateTime.fromMillisecondsSinceEpoch(0);
+    for (var ch = 0; ch < 2; ch++) {
+      _peakHoldDb[ch] = _floorDb;
+      _peakHoldAt[ch] = _epoch();
+    }
   }
 
   double _smooth(double current, double target) {
@@ -1054,16 +1200,18 @@ class LevelMeter {
 
   /// Factor de normalizacion de 8 bits de rango a dBFS.
   static double _toDb(double amplitude) {
-    if (amplitude <= 0.000001) return -60;
+    if (amplitude <= 0.000001) return _floorDb;
     final db = 20 * (math.log(amplitude) / math.ln10);
-    return db < -60 ? -60 : db;
+    return db < _floorDb ? _floorDb : db;
   }
 
   void reset() {
-    _peakDb = -60;
-    _rmsDb = -60;
-    _peakHoldDb = -60;
-    _peakHoldAt = DateTime.fromMillisecondsSinceEpoch(0);
+    for (var ch = 0; ch < 2; ch++) {
+      _peakDb[ch] = _floorDb;
+      _rmsDb[ch] = _floorDb;
+      _peakHoldDb[ch] = _floorDb;
+      _peakHoldAt[ch] = _epoch();
+    }
   }
 }
 

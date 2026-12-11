@@ -26,6 +26,8 @@ class BroadcastScreen extends StatefulWidget {
     required this.onTrackChanged,
     required this.onGainChanged,
     required this.onOpenProfiles,
+    this.onStartRecording,
+    this.onStopRecording,
   });
 
   final ServerProfile? profile;
@@ -45,6 +47,13 @@ class BroadcastScreen extends StatefulWidget {
   final ValueChanged<double> onGainChanged;
 
   final VoidCallback onOpenProfiles;
+
+  /// Graba sin emitir. Opcional para no romper montajes de prueba que solo
+  /// ejercitan la emision.
+  final Future<void> Function()? onStartRecording;
+
+  /// Detiene la grabacion sin emitir.
+  final Future<void> Function()? onStopRecording;
 
   @override
   State<BroadcastScreen> createState() => _BroadcastScreenState();
@@ -135,6 +144,8 @@ class _BroadcastScreenState extends State<BroadcastScreen> {
                   busy: _busy,
                   compact: compact,
                   onToggle: _toggleLive,
+                  onStartRecording: widget.onStartRecording,
+                  onStopRecording: widget.onStopRecording,
                 );
 
                 final sideControls = Column(
@@ -279,6 +290,8 @@ class _LivePanel extends StatelessWidget {
     required this.busy,
     required this.compact,
     required this.onToggle,
+    this.onStartRecording,
+    this.onStopRecording,
   });
 
   final BroadcastSnapshot snapshot;
@@ -289,6 +302,8 @@ class _LivePanel extends StatelessWidget {
   final bool compact;
 
   final Future<void> Function() onToggle;
+  final Future<void> Function()? onStartRecording;
+  final Future<void> Function()? onStopRecording;
 
   @override
   Widget build(BuildContext context) {
@@ -296,6 +311,8 @@ class _LivePanel extends StatelessWidget {
         snapshot.state == BroadcastState.live ||
         snapshot.state == BroadcastState.reconnecting ||
         snapshot.state == BroadcastState.starting;
+    final soloRecording = snapshot.soloRecording;
+    final recordingPath = snapshot.recordingPath ?? '';
 
     final statusColor = switch (snapshot.state) {
       BroadcastState.live => AppColors.live,
@@ -343,6 +360,33 @@ class _LivePanel extends StatelessWidget {
                         fontSize: 12.5,
                       ),
                     ),
+                    if (soloRecording) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.fiber_manual_record,
+                            size: 14,
+                            color: AppColors.onAir,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              recordingPath.isEmpty
+                                  ? 'Grabando sin emitir'
+                                  : 'Grabando sin emitir · '
+                                        '${recordingPath.split(RegExp(r'[\\/]')).last}',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: AppColors.onAir,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     if (snapshot.state == BroadcastState.reconnecting) ...[
                       const SizedBox(height: 6),
                       Text(
@@ -385,18 +429,26 @@ class _LivePanel extends StatelessWidget {
             ],
           ),
           SizedBox(height: compact ? 12 : 20),
-          // Vumetros.
+          // Vumetros: dos barras (L y R) con su lectura.
           VuMeter(
             peakDb: snapshot.peakDb,
             holdDb: snapshot.peakHoldDb,
             rmsDb: snapshot.rmsDb,
+            peakDbLeft: snapshot.peakDbLeft,
+            peakDbRight: snapshot.peakDbRight,
+            rmsDbLeft: snapshot.rmsDbLeft,
+            rmsDbRight: snapshot.rmsDbRight,
+            holdDbLeft: snapshot.peakHoldDbLeft,
+            holdDbRight: snapshot.peakHoldDbRight,
           ),
           SizedBox(height: compact ? 12 : 20),
           SizedBox(
             width: double.infinity,
             height: compact ? 54 : 64,
             child: FilledButton(
-              onPressed: busy ? null : () => onToggle(),
+              // Mientras "Solo grabar" esta activo no se puede entrar al aire:
+              // el motor tambien lo rechaza, pero el boton debe reflejarlo.
+              onPressed: busy || soloRecording ? null : () => onToggle(),
               style: FilledButton.styleFrom(
                 // Verde para entrar al aire, rojo para salir. Al reves, un
                 // boton rojo fuera del aire parece "detener" y el estado en
@@ -426,6 +478,59 @@ class _LivePanel extends StatelessWidget {
                     ),
             ),
           ),
+          if (!isOnAir) ...[
+            SizedBox(height: compact ? 8 : 10),
+            SizedBox(
+              width: double.infinity,
+              height: compact ? 40 : 46,
+              child: OutlinedButton.icon(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        if (soloRecording) {
+                          await onStopRecording?.call();
+                        } else {
+                          await onStartRecording?.call();
+                        }
+                      },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: soloRecording
+                      ? AppColors.onAir
+                      : AppColors.textSecondary,
+                  side: BorderSide(
+                    color: soloRecording
+                        ? AppColors.onAir.withValues(alpha: 0.7)
+                        : AppColors.border,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                icon: Icon(
+                  soloRecording
+                      ? Icons.stop_circle_outlined
+                      : Icons.fiber_manual_record,
+                  size: 18,
+                ),
+                label: Text(
+                  soloRecording ? 'DETENER GRABACIÓN' : 'GRABAR SIN EMITIR',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+              ),
+            ),
+            if (soloRecording) ...[
+              const SizedBox(height: 6),
+              const Text(
+                'Estas grabando sin emitir: para salir al aire, detene la '
+                'grabacion primero.',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 11.5),
+              ),
+            ],
+          ],
         ],
       ),
     );
@@ -578,6 +683,11 @@ class _StatusCard extends StatelessWidget {
                 '${profile.audio.sampleRate / 1000} kHz · '
                 '${profile.audio.channels == 1 ? "mono" : "estereo"}',
           ),
+          _Row(
+            'Grabacion',
+            '${profile.audio.effectiveRecordingCodec.label} · '
+                '${profile.audio.effectiveRecordingBitrateKbps} kbps',
+          ),
           const Divider(height: 26),
           _Row('Enviado', formatBytes(snapshot.bytesSent)),
           _Row(
@@ -602,6 +712,8 @@ class _StatusCard extends StatelessWidget {
             const SizedBox(height: 8),
             _SignalRow(check: signalCheck),
           ],
+          if (snapshot.soloRecording)
+            const _Row('Grabacion', 'Solo grabar (sin emitir)'),
           if (snapshot.recordingPath != null &&
               snapshot.recordingPath!.isNotEmpty)
             _Row(

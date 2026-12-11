@@ -596,6 +596,16 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
   late int _bitrate;
   late int _sampleRate;
   late int _channels;
+
+  /// Calidad de grabacion propia de la emisora.
+  ///
+  /// [_recordingSameAsStream] es el valor por defecto (y el de los perfiles
+  /// viejos, que no tenian estos campos): graba con el codec y el bitrate del
+  /// stream. Al apagarlo se guardan valores propios.
+  late AudioCodec _recordingCodec;
+  late int _recordingBitrate;
+  bool _recordingSameAsStream = true;
+
   bool _useTls = false;
   bool _allowBadCertificate = false;
   bool _autoReconnect = true;
@@ -640,6 +650,14 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
     }
     _sampleRate = e?.audio.sampleRate ?? 44100;
     _channels = e?.audio.channels ?? 2;
+    _recordingSameAsStream = e?.audio.usesStreamRecordingQuality ?? true;
+    _recordingCodec = e?.audio.effectiveRecordingCodec ?? _codec;
+    _recordingBitrate = e?.audio.effectiveRecordingBitrateKbps ?? _bitrate;
+    if (!_recordingCodec.bitrateOptions.contains(_recordingBitrate)) {
+      _recordingBitrate = _recordingCodec.bitrateOptions.contains(128)
+          ? 128
+          : _recordingCodec.bitrateOptions.first;
+    }
     _useTls = e?.useTls ?? false;
     _allowBadCertificate = e?.allowBadCertificate ?? false;
     _autoReconnect = e?.autoReconnect ?? true;
@@ -708,6 +726,13 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
         bitrateKbps: _bitrate,
         sampleRate: _sampleRate,
         channels: _channels,
+        // `null` = misma calidad que el stream. Asi un perfil viejo conserva
+        // el comportamiento anterior y la grabacion sigue al stream si luego
+        // se cambia su codec.
+        recordingCodec: _recordingSameAsStream ? null : _recordingCodec,
+        recordingBitrateKbps: _recordingSameAsStream
+            ? null
+            : _recordingBitrate,
       ),
       inputDeviceId: _inputDeviceId,
       autoReconnect: _autoReconnect,
@@ -751,6 +776,18 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
         ],
       ),
     );
+  }
+
+  /// Clave del microfono guardado para el desplegable.
+  ///
+  /// La emisora guarda solo el `id`, pero Linux puede listar el mismo `id` con
+  /// dos backends: el desplegable necesita distinguirlos.
+  String _inputDeviceKey() {
+    if (_inputDeviceId.isEmpty) return '';
+    for (final d in widget.devices) {
+      if (d.id == _inputDeviceId) return d.selectionKey;
+    }
+    return _inputDeviceId;
   }
 
   @override
@@ -1099,8 +1136,8 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
                     padding: EdgeInsets.only(top: 8),
                     child: Text(
                       'AAC+ necesita un FFmpeg con libfdk_aac. MP3 y AAC-LC '
-                      'estan disponibles. La grabacion usa el mismo codec y '
-                      'bitrate que el stream.',
+                      'estan disponibles. La calidad de la grabacion se elige '
+                      'abajo.',
                       style: TextStyle(
                         color: AppColors.textMuted,
                         fontSize: 11.5,
@@ -1108,6 +1145,159 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
                       ),
                     ),
                   ),
+                const SizedBox(height: 18),
+                _sectionTitle('Calidad de grabacion'),
+                const Text(
+                  'Se usa para la copia local cuando estas al aire y tambien '
+                  'para "Grabar sin emitir" en la pantalla principal. Puede '
+                  'ser distinta de la calidad del stream; el archivo se guarda '
+                  'con la extension de este codec.',
+                  style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11.5,
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _recordingSameAsStream,
+                  onChanged: (v) => setState(() {
+                    _recordingSameAsStream = v;
+                    if (!v) {
+                      // Al elegir una calidad propia se parte de la del stream:
+                      // asi el cambio no sorprende con otro formato.
+                      _recordingCodec = _codec;
+                      _recordingBitrate =
+                          _recordingCodec.bitrateOptions.contains(_bitrate)
+                          ? _bitrate
+                          : (_recordingCodec.bitrateOptions.contains(128)
+                                ? 128
+                                : _recordingCodec.bitrateOptions.first);
+                    }
+                  }),
+                  title: const Text(
+                    'Usar la misma calidad del stream',
+                    style: TextStyle(fontSize: 13),
+                  ),
+                  subtitle: const Text(
+                    'Si la apagas, podes elegir un codec y un bitrate propios '
+                    'para esta emisora. Es lo que usan los perfiles existentes.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ),
+                if (!_recordingSameAsStream) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<AudioCodec>(
+                          initialValue: _recordingCodec,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Codec de grabacion',
+                          ),
+                          dropdownColor: AppColors.surfaceAlt,
+                          items: [
+                            for (final c in AudioCodec.values)
+                              if (available.contains(c) || c == _recordingCodec)
+                                DropdownMenuItem(
+                                  value: c,
+                                  // Un codec guardado sin soporte se muestra
+                                  // para no cambiarlo en silencio, pero no se
+                                  // puede volver a elegir.
+                                  enabled: available.contains(c),
+                                  child: Text(c.label),
+                                ),
+                          ],
+                          onChanged: (v) {
+                            if (v == null) return;
+                            setState(() {
+                              _recordingCodec = v;
+                              if (!v.bitrateOptions.contains(_recordingBitrate)) {
+                                _recordingBitrate = v.bitrateOptions
+                                    .contains(128)
+                                    ? 128
+                                    : v.bitrateOptions.first;
+                              }
+                            });
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          // La clave reconstruye el desplegable cuando cambia
+                          // el codec: sus opciones de bitrate son otras.
+                          key: ValueKey(
+                            'recording-bitrate-${_recordingCodec.id}',
+                          ),
+                          initialValue: _recordingBitrate,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Bitrate de grabacion',
+                          ),
+                          dropdownColor: AppColors.surfaceAlt,
+                          items: [
+                            for (final b in _recordingCodec.bitrateOptions)
+                              DropdownMenuItem(
+                                value: b,
+                                child: Text('$b kbps'),
+                              ),
+                          ],
+                          onChanged: (v) => setState(
+                            () => _recordingBitrate = v ?? _recordingBitrate,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (!available.contains(_recordingCodec))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Este FFmpeg no puede codificar '
+                        '${_recordingCodec.label} para la grabacion. Elegi '
+                        'otro codec o instala una build que lo incluya'
+                        '${_recordingCodec == AudioCodec.aacPlus ? ' (AAC+ solo existe con el FFmpeg fijo de ${ProfileStore.aacFfmpegPath})' : ''}.',
+                        style: const TextStyle(
+                          color: AppColors.warning,
+                          fontSize: 11.5,
+                          height: 1.35,
+                        ),
+                      ),
+                    )
+                  else if (_recordingCodec == AudioCodec.aacPlus)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                        'La grabacion AAC+ usa el FFmpeg fijo con libfdk_aac. '
+                        'El stream puede seguir usando MP3 o AAC-LC con el '
+                        'FFmpeg normal.',
+                        style: TextStyle(
+                          color: AppColors.textMuted,
+                          fontSize: 11.5,
+                          height: 1.35,
+                        ),
+                      ),
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Los archivos se guardaran como '
+                        '.${_recordingCodec.fileExtension} con '
+                        '${_recordingCodec.label} a $_recordingBitrate kbps.',
+                        style: const TextStyle(
+                          color: AppColors.textMuted,
+                          fontSize: 11.5,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                ],
                 const SizedBox(height: 18),
                 _sectionTitle('Emision'),
                 SwitchListTile(
@@ -1129,7 +1319,7 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
                 ),
                 const SizedBox(height: 4),
                 DropdownButtonFormField<String>(
-                  initialValue: _inputDeviceId,
+                  initialValue: _inputDeviceKey(),
                   isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Microfono de esta emisora',
@@ -1144,8 +1334,13 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
                     ),
                     for (final d in widget.devices)
                       DropdownMenuItem(
-                        value: d.id,
-                        child: Text(d.name, overflow: TextOverflow.ellipsis),
+                        value: d.selectionKey,
+                        child: Text(
+                          d.backend == null
+                              ? d.name
+                              : '${d.name} · ${d.backend!.ffmpegName}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     // Un microfono guardado que ya no esta conectado se conserva
                     // visible: al elegir otro se reemplaza, y borrarlo sin
@@ -1160,7 +1355,21 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
                         ),
                       ),
                   ],
-                  onChanged: (v) => setState(() => _inputDeviceId = v ?? ''),
+                  onChanged: (v) {
+                    if (v == null) return;
+                    if (v.isEmpty) {
+                      setState(() => _inputDeviceId = '');
+                      return;
+                    }
+                    InputDevice? match;
+                    for (final d in widget.devices) {
+                      if (d.selectionKey == v) {
+                        match = d;
+                        break;
+                      }
+                    }
+                    setState(() => _inputDeviceId = match?.id ?? v);
+                  },
                 ),
                 const SizedBox(height: 18),
                 _sectionTitle('Para tus oyentes (opcional)'),
