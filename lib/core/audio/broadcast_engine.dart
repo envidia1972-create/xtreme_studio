@@ -132,8 +132,7 @@ class BroadcastSnapshot {
   bool get isLive => state == BroadcastState.live;
 
   /// `true` si hay un archivo de grabacion abierto.
-  bool get isRecording =>
-      recordingPath != null && recordingPath!.isNotEmpty;
+  bool get isRecording => recordingPath != null && recordingPath!.isNotEmpty;
 
   /// Bitrate real medido, en kbps. Sirve para detectar que el encoder no
   /// arranco bien aunque la conexion este "viva".
@@ -313,8 +312,7 @@ class BroadcastEngine {
   bool get isSoloRecording => _soloRecording;
 
   /// `true` si hay un codificador de grabacion propio en ejecucion.
-  bool get isRecordingEncoderRunning =>
-      _recordingEncoder?.isRunning ?? false;
+  bool get isRecordingEncoderRunning => _recordingEncoder?.isRunning ?? false;
 
   /// Codigo de salida de la captura, cuando ya termino.
   int? get captureExitCode =>
@@ -324,8 +322,7 @@ class BroadcastEngine {
   int? get encoderExitCode => _encoder?.exitCodeIfFinished;
 
   /// Codigo de salida del codificador de grabacion, cuando ya termino.
-  int? get recordingEncoderExitCode =>
-      _recordingEncoder?.exitCodeIfFinished;
+  int? get recordingEncoderExitCode => _recordingEncoder?.exitCodeIfFinished;
 
   /// PID de cada proceso, para diagnostico y pruebas.
   int? get capturePid => _capture?.pid;
@@ -898,8 +895,7 @@ class BroadcastEngine {
   /// stream (mismo codec y mismo bitrate).
   bool get _recordingMatchesStream =>
       profile.audio.effectiveRecordingCodec == profile.audio.codec &&
-      profile.audio.effectiveRecordingBitrateKbps ==
-          profile.audio.bitrateKbps;
+      profile.audio.effectiveRecordingBitrateKbps == profile.audio.bitrateKbps;
 
   /// Arranca la copia local mientras se esta al aire.
   ///
@@ -926,8 +922,8 @@ class BroadcastEngine {
     _log(
       'info',
       'La grabacion usa ${profile.audio.effectiveRecordingCodec.label} '
-      '${profile.audio.effectiveRecordingBitrateKbps} kbps (distinta del '
-      'stream): se abre un codificador de grabacion aparte.',
+          '${profile.audio.effectiveRecordingBitrateKbps} kbps (distinta del '
+          'stream): se abre un codificador de grabacion aparte.',
     );
     if (!_openRecordingSink()) return;
     if (!await _startRecordingEncoder()) {
@@ -935,7 +931,7 @@ class BroadcastEngine {
       _log(
         'warn',
         'No se pudo iniciar la grabacion local: la emision continua sin '
-        'copia en disco.',
+            'copia en disco.',
       );
       await _closeRecording();
     }
@@ -1014,7 +1010,10 @@ class BroadcastEngine {
         environment: environment,
       );
     } on ProcessException catch (e) {
-      _log('warn', 'No se pudo iniciar el codificador de grabacion: ${e.message}');
+      _log(
+        'warn',
+        'No se pudo iniciar el codificador de grabacion: ${e.message}',
+      );
       DiagnosticLog.instance?.write(
         'ffmpeg',
         'no se pudo iniciar el codificador de grabacion: ${e.message} '
@@ -1036,16 +1035,13 @@ class BroadcastEngine {
       'comando grabacion: ${args.preview()}',
     );
 
-    _recordingAudioSub = encoder.stdout.listen(
-      (chunk) {
-        try {
-          _recordingSink?.add(chunk);
-        } catch (e) {
-          _log('warn', 'No se pudo escribir la grabacion: $e');
-        }
-      },
-      onError: (Object e) => _log('warn', 'Error leyendo la grabacion: $e'),
-    );
+    _recordingAudioSub = encoder.stdout.listen((chunk) {
+      try {
+        _recordingSink?.add(chunk);
+      } catch (e) {
+        _log('warn', 'No se pudo escribir la grabacion: $e');
+      }
+    }, onError: (Object e) => _log('warn', 'Error leyendo la grabacion: $e'));
 
     _recordingErrSub = encoder.stderr.listen(
       (data) => _recordFfmpegMessage(
@@ -1059,9 +1055,7 @@ class BroadcastEngine {
     _recordingExitSub = encoder.exitCode.asStream().listen((code) {
       if (_stopping || code == 0) return;
       // Fuera del manejador: detener el proceso cancela esta suscripcion.
-      unawaited(
-        Future.microtask(() => _handleRecordingEncoderFailure(code)),
-      );
+      unawaited(Future.microtask(() => _handleRecordingEncoderFailure(code)));
     });
 
     return true;
@@ -1379,8 +1373,8 @@ class BroadcastEngine {
     _log(
       'ok',
       'Grabando sin emitir: ${profile.audio.effectiveRecordingCodec.label} '
-      '${profile.audio.effectiveRecordingBitrateKbps} kbps. No hay conexion '
-      'con el servidor.',
+          '${profile.audio.effectiveRecordingBitrateKbps} kbps. No hay conexion '
+          'con el servidor.',
     );
     return true;
   }

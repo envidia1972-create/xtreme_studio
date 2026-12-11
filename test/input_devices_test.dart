@@ -65,17 +65,16 @@ Future<void> _setSize(WidgetTester tester, Size size) async {
   tester.view.physicalSize = size;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-}void main() {
+}
+
+void main() {
   group('Parseo de PulseAudio', () {
     test('marca el backend pulse y conserva los monitores', () {
       final devices = FfmpegLocator.parsePulseSources(_pactlSample);
 
       expect(devices, hasLength(2));
       expect(devices.every((d) => d.backend == CaptureBackend.pulse), isTrue);
-      expect(
-        devices.any((d) => d.id == 'VBAN-In' && !d.isMonitor),
-        isTrue,
-      );
+      expect(devices.any((d) => d.id == 'VBAN-In' && !d.isMonitor), isTrue);
       final monitor = devices.firstWhere(
         (d) => d.id == 'alsa_output.pci-0000_00_1b.0.analog-stereo.monitor',
       );
@@ -94,15 +93,18 @@ Future<void> _setSize(WidgetTester tester, Size size) async {
       expect(devices.first.name, contains('HDA Intel PCH'));
     });
 
-    test('los PCM de arecord -L llevan backend alsa y descartan null/default', () {
-      final devices = FfmpegLocator.parseAlsaPcms(_arecordPcms);
+    test(
+      'los PCM de arecord -L llevan backend alsa y descartan null/default',
+      () {
+        final devices = FfmpegLocator.parseAlsaPcms(_arecordPcms);
 
-      expect(devices.every((d) => d.backend == CaptureBackend.alsa), isTrue);
-      expect(devices.any((d) => d.id == 'pipewire'), isTrue);
-      expect(devices.any((d) => d.id == 'hw:CARD=PCH,DEV=0'), isTrue);
-      expect(devices.any((d) => d.id == 'null'), isFalse);
-      expect(devices.any((d) => d.id == 'default'), isFalse);
-    });
+        expect(devices.every((d) => d.backend == CaptureBackend.alsa), isTrue);
+        expect(devices.any((d) => d.id == 'pipewire'), isTrue);
+        expect(devices.any((d) => d.id == 'hw:CARD=PCH,DEV=0'), isTrue);
+        expect(devices.any((d) => d.id == 'null'), isFalse);
+        expect(devices.any((d) => d.id == 'default'), isFalse);
+      },
+    );
   });
 
   group('Combinacion de dispositivos de Linux', () {
@@ -130,41 +132,44 @@ Future<void> _setSize(WidgetTester tester, Size size) async {
       expect(devices.any((d) => d.id == 'plughw:0,0'), isTrue);
     });
 
-    test('elimina duplicados exactos pero conserva el mismo id en otro backend', () {
-      const duplicate = InputDevice(
-        id: 'mic',
-        name: 'Microfono',
-        backend: CaptureBackend.pulse,
-      );
+    test(
+      'elimina duplicados exactos pero conserva el mismo id en otro backend',
+      () {
+        const duplicate = InputDevice(
+          id: 'mic',
+          name: 'Microfono',
+          backend: CaptureBackend.pulse,
+        );
 
-      final devices = FfmpegLocator.combineLinuxDevices(
-        pulse: const [duplicate, duplicate],
-        alsa: const [
-          InputDevice(
-            id: 'mic',
-            name: 'Microfono por ALSA',
-            backend: CaptureBackend.alsa,
-          ),
-        ],
-        defaultBackend: CaptureBackend.pulse,
-      );
+        final devices = FfmpegLocator.combineLinuxDevices(
+          pulse: const [duplicate, duplicate],
+          alsa: const [
+            InputDevice(
+              id: 'mic',
+              name: 'Microfono por ALSA',
+              backend: CaptureBackend.alsa,
+            ),
+          ],
+          defaultBackend: CaptureBackend.pulse,
+        );
 
-      final mics = devices.where((d) => d.id == 'mic').toList();
-      expect(mics, hasLength(2), reason: 'mismo id, backends distintos');
-      expect(
-        mics.map((d) => d.backend).toSet(),
-        {CaptureBackend.pulse, CaptureBackend.alsa},
-      );
-      // La igualdad historica sigue siendo por id.
-      expect(duplicate, duplicate);
-      expect(
-        mics.first,
-        mics.last,
-        reason: 'InputDevice conserva la igualdad por id',
-      );
-      // La interfaz si las distingue.
-      expect(mics.first.selectionKey, isNot(mics.last.selectionKey));
-    });
+        final mics = devices.where((d) => d.id == 'mic').toList();
+        expect(mics, hasLength(2), reason: 'mismo id, backends distintos');
+        expect(mics.map((d) => d.backend).toSet(), {
+          CaptureBackend.pulse,
+          CaptureBackend.alsa,
+        });
+        // La igualdad historica sigue siendo por id.
+        expect(duplicate, duplicate);
+        expect(
+          mics.first,
+          mics.last,
+          reason: 'InputDevice conserva la igualdad por id',
+        );
+        // La interfaz si las distingue.
+        expect(mics.first.selectionKey, isNot(mics.last.selectionKey));
+      },
+    );
 
     test('si un backend no devolvio nada, la lista sigue con el otro', () {
       final devices = FfmpegLocator.combineLinuxDevices(
@@ -182,6 +187,37 @@ Future<void> _setSize(WidgetTester tester, Size size) async {
       expect(devices, hasLength(2));
       expect(devices.last.id, 'plughw:0,0');
       expect(devices.first.backend, CaptureBackend.alsa);
+    });
+
+    test('la lista principal no mezcla Pulse y ALSA', () {
+      final pulse = FfmpegLocator.parsePulseSources(_pactlSample);
+      final alsa = FfmpegLocator.parseAlsaCards(_arecordCards);
+      final devices = FfmpegLocator.primaryLinuxDevices(
+        pulse: pulse,
+        alsa: alsa,
+        preferred: CaptureBackend.pulse,
+      );
+
+      expect(devices.first.id, 'default');
+      expect(devices.every((d) => d.backend != CaptureBackend.alsa), isTrue);
+      expect(devices.any((d) => d.backend == CaptureBackend.pulse), isTrue);
+    });
+
+    test('la lista principal usa ALSA si Pulse esta vacio', () {
+      final devices = FfmpegLocator.primaryLinuxDevices(
+        pulse: const [],
+        alsa: const [
+          InputDevice(
+            id: 'plughw:0,0',
+            name: 'Tarjeta',
+            backend: CaptureBackend.alsa,
+          ),
+        ],
+        preferred: CaptureBackend.pulse,
+      );
+
+      expect(devices, hasLength(2));
+      expect(devices.last.backend, CaptureBackend.alsa);
     });
   });
 
@@ -266,64 +302,69 @@ Future<void> _setSize(WidgetTester tester, Size size) async {
       expect(tester.takeException(), isNull);
     });
 
-    test('el motor abre la entrada con el backend del dispositivo, no el global', () async {
-      if (!Platform.isLinux) return; // El doble es un script sh.
-      final dir = Directory.systemTemp.createTempSync('xtreme_engine_backend_');
-      addTearDown(() {
-        if (dir.existsSync()) dir.deleteSync(recursive: true);
-      });
-      final argsFile = File('${dir.path}${Platform.pathSeparator}args.txt');
-      final fake = File('${dir.path}${Platform.pathSeparator}ffmpeg');
-      fake.writeAsStringSync(
-        '#!/bin/sh\n'
-        'printf \'%s\\n\' "\$@" > "\$XTREME_TEST_ARGS"\n'
-        'exec cat /dev/zero\n',
-      );
-      await Process.run('chmod', ['755', fake.path]);
+    test(
+      'el motor abre la entrada con el backend del dispositivo, no el global',
+      () async {
+        if (!Platform.isLinux) return; // El doble es un script sh.
+        final dir = Directory.systemTemp.createTempSync(
+          'xtreme_engine_backend_',
+        );
+        addTearDown(() {
+          if (dir.existsSync()) dir.deleteSync(recursive: true);
+        });
+        final argsFile = File('${dir.path}${Platform.pathSeparator}args.txt');
+        final fake = File('${dir.path}${Platform.pathSeparator}ffmpeg');
+        fake.writeAsStringSync(
+          '#!/bin/sh\n'
+          'printf \'%s\\n\' "\$@" > "\$XTREME_TEST_ARGS"\n'
+          'exec cat /dev/zero\n',
+        );
+        await Process.run('chmod', ['755', fake.path]);
 
-      final profile = ServerProfile(
-        id: 'backend',
-        name: 'Backend',
-        host: '127.0.0.1',
-        password: 'x',
-        inputDeviceId: 'plughw:0,0',
-        audio: const AudioSettings(channels: 2),
-      );
+        final profile = ServerProfile(
+          id: 'backend',
+          name: 'Backend',
+          host: '127.0.0.1',
+          password: 'x',
+          inputDeviceId: 'plughw:0,0',
+          audio: const AudioSettings(channels: 2),
+        );
 
-      final engine = BroadcastEngine(
-        profile: profile,
-        ffmpegPath: fake.path,
-        deviceName: 'plughw:0,0',
-        captureBackend: CaptureBackend.pulse,
-        deviceBackend: CaptureBackend.alsa,
-        keepScreenAwake: false,
-        environment: {'XTREME_TEST_ARGS': argsFile.path},
-      );
-      addTearDown(engine.dispose);
+        final engine = BroadcastEngine(
+          profile: profile,
+          ffmpegPath: fake.path,
+          deviceName: 'plughw:0,0',
+          captureBackend: CaptureBackend.pulse,
+          deviceBackend: CaptureBackend.alsa,
+          keepScreenAwake: false,
+          environment: {'XTREME_TEST_ARGS': argsFile.path},
+        );
+        addTearDown(engine.dispose);
 
-      final started = await engine.startPreview();
-      expect(started, isTrue);
+        final started = await engine.startPreview();
+        expect(started, isTrue);
 
-      final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (!argsFile.existsSync() && DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      }
-      expect(argsFile.existsSync(), isTrue);
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (!argsFile.existsSync() && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(argsFile.existsSync(), isTrue);
 
-      final args = argsFile.readAsLinesSync();
-      final formatIndex = args.indexOf('-f');
-      expect(formatIndex, greaterThanOrEqualTo(0));
-      expect(args[formatIndex + 1], 'alsa');
-      expect(args, contains('plughw:0,0'));
-      expect(args, isNot(contains('pulse')));
+        final args = argsFile.readAsLinesSync();
+        final formatIndex = args.indexOf('-f');
+        expect(formatIndex, greaterThanOrEqualTo(0));
+        expect(args[formatIndex + 1], 'alsa');
+        expect(args, contains('plughw:0,0'));
+        expect(args, isNot(contains('pulse')));
 
-      final pid = engine.capturePid;
-      await engine.dispose();
-      expect(engine.capturePid, isNull);
-      if (pid != null) {
-        // No debe quedar un FFmpeg huerfano ocupando el dispositivo.
-        expect(Process.killPid(pid, ProcessSignal.sigterm), isFalse);
-      }
-    });
+        final pid = engine.capturePid;
+        await engine.dispose();
+        expect(engine.capturePid, isNull);
+        if (pid != null) {
+          // No debe quedar un FFmpeg huerfano ocupando el dispositivo.
+          expect(Process.killPid(pid, ProcessSignal.sigterm), isFalse);
+        }
+      },
+    );
   });
 }

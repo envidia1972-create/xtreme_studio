@@ -925,7 +925,8 @@ class _StudioHomeState extends State<StudioHome> {
     final ok = await engine.startSoloRecording();
     if (!ok && mounted) {
       _showMessage(
-        engine.snapshot.lastError ?? 'No se pudo iniciar la grabacion sin emitir.',
+        engine.snapshot.lastError ??
+            'No se pudo iniciar la grabacion sin emitir.',
         isError: true,
       );
     }
@@ -1365,7 +1366,11 @@ class _TopBar extends StatelessWidget {
               child: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.fiber_manual_record, size: 12, color: AppColors.onAir),
+                  Icon(
+                    Icons.fiber_manual_record,
+                    size: 12,
+                    color: AppColors.onAir,
+                  ),
                   SizedBox(width: 5),
                   Text(
                     'GRABANDO SIN EMITIR',

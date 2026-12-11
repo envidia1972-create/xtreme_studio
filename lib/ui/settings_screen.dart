@@ -341,11 +341,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                         'Windows (incluye microfonos y capturas '
                                         'del sistema como Stereo Mix o CABLE '
                                         'Output):'
-                                  : 'Estos son todos los dispositivos que '
-                                        'reporta Linux: fuentes de '
-                                        'PulseAudio/PipeWire (incluidos los '
-                                        'monitores) y PCM de ALSA. El monitor '
-                                        'captura lo que suena en el equipo:',
+                                  : 'Estas son las entradas principales que '
+                                        'reporta Linux. Si usas '
+                                        'PulseAudio/PipeWire se muestran sus '
+                                        'fuentes, incluidos los monitores; si '
+                                        'no esta disponible, se listan los PCM '
+                                        'de ALSA:',
                               style: const TextStyle(
                                 color: AppColors.textSecondary,
                                 fontSize: 12.5,
@@ -482,9 +483,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           style: TextStyle(
                             fontSize: 12,
                             color:
-                                Directory(
-                                  settings.recordDirectory,
-                                ).existsSync()
+                                Directory(settings.recordDirectory).existsSync()
                                 ? AppColors.live
                                 : AppColors.warning,
                           ),

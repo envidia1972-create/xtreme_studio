@@ -388,33 +388,48 @@ class FfmpegLocator {
     return _listLinuxDevices(chosen);
   }
 
-  /// Dispositivos de Linux: **todas** las lineas que se pueden capturar.
+  /// Dispositivos de Linux: lista **principal** para el DJ.
   ///
-  /// Se listan a la vez las fuentes de PulseAudio/PipeWire (incluidos los
-  /// monitores) y los PCM de ALSA. No se elige una lista segun el capturador
-  /// global: un equipo puede tener un microfono solo en ALSA y un monitor solo
-  /// en Pulse, y ocultar una de las dos familias dejaria al DJ sin su entrada.
-  ///
-  /// Si `pactl` o `arecord` no existen (o el servidor de audio no responde) esa
-  /// familia devuelve una lista vacia y la otra sigue funcionando. Nunca se
-  /// rompe la enumeracion completa.
+  /// Mezclar todas las fuentes de Pulse y todos los PCM de ALSA llenaba la
+  /// pantalla de duplicados y nombres tecnicos. Por defecto se muestra la
+  /// familia del capturador elegido (PulseAudio/PipeWire si esta disponible;
+  /// ALSA si no), con `default` al principio. Si esa familia no devuelve nada,
+  /// se usa la otra como respaldo para no dejar al DJ sin entrada.
   Future<List<InputDevice>> _listLinuxDevices(CaptureBackend preferred) async {
-    // Se evita esperar el timeout de `pactl` cuando ya se sabe que el servidor
-    // no esta escuchando. Si no se puede saber (`null`, por ejemplo sin
-    // `pactl`), se intenta igual: la lista no debe quedar vacia por suponer.
     final pulseReachable = await _pulseServerReachable();
     final pulse = pulseReachable == false
         ? const <InputDevice>[]
         : await _listPulseSources();
-
-    // ALSA no tiene servidor: `arecord` responde rapido (o no existe).
     final alsa = await _listAlsaDevices();
 
-    return combineLinuxDevices(
-      pulse: pulse,
-      alsa: alsa,
-      defaultBackend: preferred,
-    );
+    return primaryLinuxDevices(pulse: pulse, alsa: alsa, preferred: preferred);
+  }
+
+  /// Elige la lista principal: el backend preferido y, si no tiene entradas,
+  /// el otro como respaldo. [combineLinuxDevices] sigue existiendo para quien
+  /// necesite la lista completa (diagnostico/pruebas), pero la UI normal usa
+  /// esta seleccion curada.
+  static List<InputDevice> primaryLinuxDevices({
+    required List<InputDevice> pulse,
+    required List<InputDevice> alsa,
+    required CaptureBackend preferred,
+  }) {
+    final primary = preferred == CaptureBackend.alsa ? alsa : pulse;
+    final fallback = preferred == CaptureBackend.alsa ? pulse : alsa;
+    final selected = primary.isNotEmpty ? primary : fallback;
+    final devices = <InputDevice>[
+      InputDevice(
+        id: 'default',
+        name: 'Predeterminado del sistema (default)',
+        backend: preferred,
+      ),
+    ];
+    final seen = <String>{'default'};
+    for (final device in selected) {
+      final key = '${device.backend?.ffmpegName ?? 'auto'}\u0000${device.id}';
+      if (seen.add(key)) devices.add(device);
+    }
+    return devices;
   }
 
   /// Combina las listas de Pulse y ALSA en una sola, sin duplicados exactos.

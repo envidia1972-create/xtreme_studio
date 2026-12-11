@@ -488,16 +488,14 @@ flutter build windows --release \
 
 El tag **debe coincidir** con `pubspec.yaml`; el workflow falla si no coinciden.
 
-### Ultima release: v0.1.9
+### Ultima release: v0.1.10
 
-- Pagina: <https://github.com/envidia1972-create/xtreme_studio/releases/tag/v0.1.9>
-- Windows: `XtremeStudioCast-0.1.9-windows-x64.zip` (181,7 MB)
-- Linux: `XtremeStudioCast-0.1.9-linux-x64.tar.gz` (76,4 MB)
-- SHA-256 de Linux:
-  `5d9ad8ed0a389a84b00cd426e323242139d15873a6294df5fe8a4b83758ffad2`
+- Pagina: <https://github.com/envidia1972-create/xtreme_studio/releases/tag/v0.1.10>
+- Windows: `XtremeStudioCast-0.1.10-windows-x64.zip`
+- Linux: `XtremeStudioCast-0.1.10-linux-x64.tar.gz`
 - Los SHA-256 y tamanos exactos estan en `checksums.txt` de la release.
-- Corrige la causa de los cortes de transmision: el audio ya no se pierde
-  cuando la app vacia el socket, y el registro indica el motivo de cada caida.
+- Vumetro estereo L/R, lista principal de entradas de audio y grabacion sin
+  emitir, con calidad de grabacion propia por emisora.
 
 ### Primera instalacion: v0.1.1
 

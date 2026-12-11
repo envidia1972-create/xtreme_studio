@@ -730,9 +730,7 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
         // el comportamiento anterior y la grabacion sigue al stream si luego
         // se cambia su codec.
         recordingCodec: _recordingSameAsStream ? null : _recordingCodec,
-        recordingBitrateKbps: _recordingSameAsStream
-            ? null
-            : _recordingBitrate,
+        recordingBitrateKbps: _recordingSameAsStream ? null : _recordingBitrate,
       ),
       inputDeviceId: _inputDeviceId,
       autoReconnect: _autoReconnect,
@@ -1216,9 +1214,11 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
                             if (v == null) return;
                             setState(() {
                               _recordingCodec = v;
-                              if (!v.bitrateOptions.contains(_recordingBitrate)) {
-                                _recordingBitrate = v.bitrateOptions
-                                    .contains(128)
+                              if (!v.bitrateOptions.contains(
+                                _recordingBitrate,
+                              )) {
+                                _recordingBitrate =
+                                    v.bitrateOptions.contains(128)
                                     ? 128
                                     : v.bitrateOptions.first;
                               }
