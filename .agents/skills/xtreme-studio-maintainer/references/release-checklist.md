@@ -36,3 +36,11 @@
 - [ ] Actualizar `site/index.html`, `site/manual.html` y PDF.
 - [ ] Verificar Pages y el enlace de descarga Linux.
 - [ ] Confirmar que `~/.xtreme_studio` no se tocó.
+
+## Regla de actualización automática
+
+- [ ] No actualizar manualmente la instalación local del usuario.
+- [ ] Construir en un checkout/worktree separado o respaldar el bundle instalado.
+- [ ] Publicar el asset Linux y los checksums en el borrador.
+- [ ] Dejar que el usuario pruebe **Actualizar** desde la app anterior.
+- [ ] No cerrar como terminado hasta que el updater Linux haya funcionado.

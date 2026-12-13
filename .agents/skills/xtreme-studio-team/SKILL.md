@@ -35,6 +35,11 @@ tarjeta del lead y devuelven un informe.
   borradores.
 - Nadie hace `git push`, tag, release, borra datos ni cambia pagos/marca sin el
   lead y la aprobación del usuario.
+- **Las modificaciones de la app se entregan por la actualización automática.**
+  El lead no reemplaza la instalación local del usuario ni el bundle que está
+  usando; publica una versión nueva y deja que el usuario pruebe **Actualizar**
+  desde la app. Un reemplazo manual solo se hace si el updater falló y el
+  usuario lo pide.
 - Nada de correos, claves, tarjetas o secretos en informes.
 - Si el pedido es ambiguo, el lead pregunta antes de delegar.
 
@@ -57,6 +62,9 @@ tarjeta del lead y devuelven un informe.
    la publicación.
 8. **Cierre:** el lead actualiza `ESTADO.md`, deja el árbol limpio y explica qué
    se hizo, qué se probó y qué queda pendiente.
+9. **Actualización:** cuando haya una modificación de la app, el usuario la
+   recibe con **Actualizar** desde la app. No se considera cerrada hasta probar
+   el updater Linux; no reemplazar manualmente su instalación.
 
 ## Cuándo consultar al usuario
 

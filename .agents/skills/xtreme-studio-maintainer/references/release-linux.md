@@ -130,3 +130,20 @@ El agente Windows **no ejecuta** el tar; lo inspecciona:
 4. Comprobar que `bundle/lib/libapp.so` contenga la versión esperada.
 5. Verificar la estructura del bundle antes de publicar.
 
+
+
+## Entrega obligatoria por el actualizador
+
+Una modificación de la app **no se entrega reemplazando el bundle instalado**.
+El usuario quiere comprobar que la actualización automática de Linux funciona.
+
+1. Construir/empaquetar en un checkout o worktree separado, o respaldar el
+   bundle instalado antes de compilar. No dejar la instalación del usuario ya
+   actualizada por una copia manual.
+2. Publicar la versión nueva con el asset Linux y sus checksums en el borrador.
+3. Dejar que el usuario abra la app **anterior** y use **Actualizar** desde la
+   interfaz.
+4. No copiar el tar sobre `build/linux/x64/release/bundle` ni sobre
+   `~/.local/opt/...`; no reemplazar archivos a mano.
+5. Solo restaurar/reemplazar manualmente si el updater falla y el usuario lo
+   pide expresamente; en ese caso documentar el fallo y el paso manual.

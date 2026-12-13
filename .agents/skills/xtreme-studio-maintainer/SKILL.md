@@ -45,6 +45,13 @@ cambiar algo compartido, hacerlo mínimo y avisar en el commit.
   `.tar.gz` y subirlo al borrador; informar SHA-256 y tamaño.
 - **No hace:** compilar, verificar ni empaquetar Windows; ni generar el
   `checksums.txt` final, ni publicar, ni taggear.
+- **Regla obligatoria de entrega:** cuando haya una modificación, **no
+  actualizar manualmente la instalación local del usuario ni el bundle que está
+  usando**. Se publica una versión nueva con su asset Linux y sus checksums, y
+  el usuario prueba la **actualización automática desde la app**. No copiar el
+  tar sobre `build/linux/x64/release/bundle`, no reemplazar archivos a mano y no
+  cerrar con “ya te actualicé”. Solo un reemplazo manual si el updater falló y
+  el usuario lo pide expresamente.
 
 ## Antes de tocar nada
 
@@ -95,6 +102,13 @@ En Windows: `flutter analyze lib`, `flutter test ...` y
   1–8/F1–F8 hacen lo mismo. Varios pads pueden sonar a la vez. La automatización
   usa pads seleccionados, intervalo global, orden secuencial/aleatorio y arranca
   al entrar al aire.
+- **Actualización automática del usuario (Linux):** el objetivo de cada release
+  es que la app instalada se actualice sola desde GitHub. El agente compila y
+  publica el asset, pero **no instala la nueva versión en la máquina del
+  usuario**. Para construir sin pisar la instalación, usar un checkout/worktree
+  separado o respaldar y restaurar el bundle; el usuario debe abrir la app
+  anterior y usar **Actualizar** para que se pruebe el updater real. Informar
+  el resultado de esa prueba es parte del cierre.
 
 ## Archivos de texto y codificación
 
